@@ -21,7 +21,7 @@ Giai đoạn 1:
 
 1. Lưu mọi tin nhắn của mọi group bot tham gia, không sót, không trùng, giữ nguyên bản gốc.
 2. Tự bù tin đã lỡ (khi bot tắt, khi rớt mạng, khi kết nối "điếc").
-3. Thông báo cho nhà cung cấp qua Telegram khi: mất kết nối, kết nối lại, cần login lại, bot bị đưa ra khỏi group, lỗi ghi dữ liệu. Khi tiến trình chết hoặc máy tắt thì dịch vụ giám sát bên ngoài báo.
+3. Thông báo cho nhà cung cấp (tạm thời qua healthchecks.io, xem mục "Thông báo") khi: mất kết nối, kết nối lại, cần login lại, bot bị đưa ra khỏi group, lỗi ghi dữ liệu. Khi tiến trình chết hoặc máy tắt thì dịch vụ giám sát bên ngoài báo.
 4. Mỗi đối tác một bản bot, dữ liệu tách biệt hoàn toàn.
 5. Login bằng QR: nhà cung cấp nhận ảnh QR, chuyển cho đối tác quét.
 
@@ -88,7 +88,7 @@ Giữ kết nối sống:
 | Watchdog tự `stop()`/`start()` listener | Mã nguồn thư viện cho thấy làm vậy sẽ phá chính kết nối mới | Loại |
 | Để thư viện tự ping và tự thử lại; hỏng hẳn thì thoát cho pm2 chạy lại; phát hiện "điếc" bằng đối soát | Không tự viết logic kết nối nào | Chọn |
 
-Lựa chọn của người viết (chủ dự án chưa phản đối): Node.js thuần, SQLite, Telegram để thông báo, Claude Haiku 5.5 cho giai đoạn 2, chạy thử trên máy cá nhân rồi chuyển VPS.
+Lựa chọn của người viết (chủ dự án chưa phản đối): Node.js thuần, SQLite, Claude Haiku 5.5 cho giai đoạn 2, chạy thử trên máy cá nhân rồi chuyển VPS.
 
 ## Thiết kế giai đoạn 1
 
@@ -103,9 +103,9 @@ Hai lệnh:
 
 ### Lệnh login
 
-1. Tạo QR; lưu `qr.png` và gửi ảnh qua Telegram (`sendPhoto`) cho nhà cung cấp, để chuyển tiếp cho đối tác trong 100 giây.
+1. Tạo QR; lưu `qr.png` trong thư mục của đối tác và in đường dẫn đầy đủ ra màn hình. Nhà cung cấp đang ngồi chạy lệnh nên lấy được file ngay và gửi cho đối tác trong 100 giây.
 2. QR hết hạn hoặc bị từ chối: tạo lại, tối đa 10 lần (khoảng 17 phút), rồi dừng với thông báo.
-3. Quét xong: ghi `credentials.json` (cookie, imei, userAgent), xóa `qr.png`, báo "đã login" kèm tên hiển thị của tài khoản.
+3. Quét xong: ghi `credentials.json` (cookie, imei, userAgent), xóa `qr.png`, in "đã login" kèm tên hiển thị của tài khoản. Lệnh login không gửi thông báo nào: người chạy đang nhìn màn hình.
 
 ### Lệnh run — khởi động
 
@@ -156,10 +156,17 @@ Mốc lưu theo từng group trong SQLite (sống qua lần khởi động lại
 
 ### Thông báo
 
-- Một hàm `notify(text)`, gửi Telegram tới danh sách chat trong cấu hình (nhà cung cấp; có thể thêm đối tác). Mỗi tin bắt đầu bằng `[<tên đối tác>]`.
-- Không bao giờ ném lỗi, không bao giờ làm dừng việc lưu tin. Cùng một nội dung trong 60 giây chỉ gửi một lần.
-- Gửi thất bại (mất mạng): giữ trong hàng đợi trong bộ nhớ, gửi lại khi lần gửi kế tiếp thành công; tối đa 20 tin.
-- Giám sát bên ngoài (healthchecks.io), **bắt buộc**: bot ping mỗi 5 phút **chỉ khi listener đang `connected` và lần đối soát gần nhất thành công**. Im quá 15 phút thì dịch vụ báo. Đây là lưới cuối cho mọi trường hợp bot không tự báo được: tiến trình chết, máy tắt, mất mạng, treo.
+Tạm thời chỉ dùng một kênh: healthchecks.io. Mỗi đối tác một check riêng; bot chỉ biết URL của check (`HEALTHCHECK_URL`). Việc báo đến ai, bằng gì (email, SMS, app…) cấu hình ở phía healthchecks.io, bot không biết và không cần tài khoản hay mã chat nào. Không dùng Telegram.
+
+- **Nhịp sống:** bot ping URL mỗi 5 phút **chỉ khi listener đang `connected` và lần đối soát gần nhất thành công**. Check đặt chu kỳ 5 phút, ân hạn 10 phút: im quá hạn thì healthchecks.io báo "down". Đây là lưới cho mọi trường hợp bot không tự báo được: tiến trình chết, máy tắt, mất mạng, treo.
+- **Báo sự cố:** một hàm `notify(text)` gửi ping `/fail` kèm nội dung `[<tên đối tác>] <text>`. Check chuyển "down" ngay và healthchecks.io báo; nội dung nằm trong nhật ký của check.
+- **Báo tin tốt** (đã kết nối lại): `notify.ok(text)` gửi ping thành công kèm nội dung; check trở lại "up".
+- Sự cố không làm bot ngừng (bị đưa ra khỏi group, group bị cắt quá 7 ngày, không lưu được phiên): vẫn gửi `/fail`; nhịp sống kế tiếp sẽ đưa check về "up". Nhà cung cấp nhận một cặp báo down/up và đọc lý do trong nhật ký.
+- `notify` không bao giờ ném lỗi, không bao giờ làm dừng việc lưu tin. Không có hàng đợi gửi lại và không gộp trùng: nếu không gửi được thì nhịp sống cũng ngừng và healthchecks.io tự báo; healthchecks.io chỉ báo khi trạng thái đổi nên không dồn dập.
+- Mọi nội dung thông báo cũng được ghi ra log của tiến trình. URL của check không được xuất hiện trong log (ai có URL đều ping giả được).
+- Hàm `notify(text)` là điểm duy nhất phải thay khi đổi sang cơ chế thông báo khác.
+
+Giới hạn của cách tạm thời này: chỉ có hai trạng thái up/down, không phân mức độ; nội dung thông báo có hiện trong email báo down hay phải mở nhật ký để đọc thì chưa kiểm chứng.
 
 ### Sao lưu
 
@@ -167,13 +174,13 @@ Mỗi giờ kiểm: nếu hôm nay chưa có bản sao lưu thì tạo `backups/
 
 ### Cấu hình (`.env` của từng đối tác)
 
-`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` (một hoặc nhiều, cách nhau dấu phẩy), `HEALTHCHECK_URL` — cả ba bắt buộc. Giai đoạn 2 thêm `OWNER_ID`, `ANTHROPIC_API_KEY`, `DAILY_TIME=17:30`.
+`HEALTHCHECK_URL` — bắt buộc, phải là URL `https://`. Giai đoạn 2 thêm `OWNER_ID`, `ANTHROPIC_API_KEY`, `DAILY_TIME=17:30`.
 
 Tên đối tác chỉ gồm chữ, số, `-`, `_`.
 
 ### Kiểm thử
 
-Test tự động cho logic thuần: đọc cấu hình; ánh xạ và lưu tin (trùng, tin không phải văn bản, tin thiếu mã, thu hồi); thông báo (không ném lỗi, gộp trùng, hàng đợi gửi lại); đối soát với API giả (dừng đúng chỗ, lấp được lỗ hổng nằm sau tin trực tiếp mới hơn, phát hiện "điếc", một group lỗi không chặn group khác).
+Test tự động cho logic thuần: đọc cấu hình; ánh xạ và lưu tin (trùng, tin không phải văn bản, tin thiếu mã, thu hồi); thông báo (không ném lỗi, đúng đường `/fail` và đường thành công, không lộ URL ra log); đối soát với API giả (dừng đúng chỗ, lấp được lỗ hổng nằm sau tin trực tiếp mới hơn, phát hiện "điếc", một group lỗi không chặn group khác).
 
 Kiểm bằng tay với tài khoản thật: mục "Phải đo" và ba bài thử rớt — tắt mạng 5 phút; mở Zalo Web bằng tài khoản bot; dừng tiến trình 10 phút. Mỗi bài phải có thông báo và không sót tin.
 

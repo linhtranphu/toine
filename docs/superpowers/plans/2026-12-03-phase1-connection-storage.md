@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Một bot Zalo cho mỗi đối tác, lưu mọi tin nhắn group không sót không trùng, tự bù tin đã lỡ, và báo Telegram khi kết nối có vấn đề.
+**Goal:** Một bot Zalo cho mỗi đối tác, lưu mọi tin nhắn group không sót không trùng, tự bù tin đã lỡ, và báo (tạm thời qua healthchecks.io) khi kết nối có vấn đề.
 
 **Architecture:** Mỗi đối tác một tiến trình Node đọc/ghi trong `<DATA_DIR>/<tên>/`. Hai lệnh: `login` (chạy tay, quét QR) và `run` (chạy lâu dài dưới pm2). Bot không tự viết logic kết nối lại: thư viện tự ping và thử lại, hỏng hẳn thì thoát cho pm2 chạy lại. Một hàm đối soát theo từng group vừa bù tin đã lỡ vừa phát hiện kết nối "điếc". Logic thuần tách khỏi phần nối Zalo để test không cần tài khoản thật.
 
@@ -24,7 +24,7 @@
 
 ## Review Focus
 
-1. Telegram không gọi được → bot vẫn lưu tin; tin báo hỏng được giữ lại và gửi sau. (Task 3)
+1. Kênh thông báo không gọi được → bot vẫn lưu tin, không ném lỗi; nhịp sống ngừng nên healthchecks.io tự báo. (Task 8)
 2. Tin không phải văn bản, tin thiếu mã, tin thu hồi → không ném lỗi, lưu đúng dạng. (Task 2)
 3. Lỗ hổng nằm phía sau những tin trực tiếp mới hơn (bot rớt 10 phút rồi nhận tin mới) → đối soát vẫn lấp được. (Task 4)
 4. Group bot vừa được add vào (chưa có tin nào trong bảng) → lịch sử được nạp mà không bị coi là kết nối "điếc"; một group lỗi không chặn các group khác. (Task 4)
@@ -33,6 +33,8 @@
 ---
 
 ### Task 1: Khung dự án và cấu hình
+
+> Phần cấu hình Telegram ở đây đã bị Task 8 gỡ bỏ: `.env` chỉ còn `HEALTHCHECK_URL`.
 
 **Files:**
 - Create: `package.json`, `tenant.env.example`, `src/config.js`
@@ -133,6 +135,8 @@ test("backupIfDue: tạo khi chưa có, bỏ qua khi đã có, giữ 7 file mớ
 - [ ] **Step 5:** Commit `feat: message store with dedup and daily backup`.
 
 ### Task 3: Thông báo
+
+> **Đã thay thế bởi Task 8** (chủ dự án bỏ Telegram, tạm thời thông báo qua healthchecks.io). Phần dưới chỉ còn là lịch sử.
 
 **Files:**
 - Create: `src/notify.js`
@@ -276,39 +280,47 @@ test("isAuthError", () => {
 - Create: `src/login.js`, `src/run.js`, `README.md`
 
 **Interfaces:**
-- Consumes: mọi thứ ở Task 1–5. Tên đối tác lấy từ `process.argv[2]`.
+- Consumes: mọi thứ ở Task 1–5 **như code thật trên nhánh, không như chữ trong Task 1–5 ở trên** (đã đổi sau các vòng review): `reconcile` trả `{ inserted, deaf, failedGroups: [{ groupId, error }], truncatedGroups }`; `isAuthError` nhận diện lỗi tên `"ZcaApiError"`; `toRow` nhận diện tin thu hồi qua `content.deleteMsg`; `describeError(e)` trong `src/describe-error.js`; `saveCredentials` ném lỗi khi dữ liệu sai dạng. Tên đối tác lấy từ `process.argv[2]`.
 
 Phụ thuộc Zalo thật nên không có test tự động; kiểm bằng tay ở Step 4–5.
 
 - [ ] **Step 1: Viết `src/login.js`.**
-  - `loadConfig` → `createNotifier`. Lỗi cấu hình: in ra, thoát 2.
+  - `loadConfig`. Lỗi cấu hình: in ra, thoát 2.
   - `new Zalo({ checkUpdate: false }).loginQR({ qrPath: config.qrPath }, callback)`:
-    - `QRCodeGenerated`: `await event.actions.saveToFile()`, rồi `notify.photo(Buffer.from(event.data.image, "base64"), "QR đăng nhập, hết hạn sau 100 giây (lần N/10)")`.
+    - `QRCodeGenerated`: `await event.actions.saveToFile()`, rồi in ra màn hình đường dẫn tuyệt đối của `qr.png` kèm "QR hết hạn sau 100 giây (lần N/10)". Lệnh login không tạo notifier và không gửi thông báo nào.
     - `QRCodeExpired`, `QRCodeDeclined`: dưới 10 lần thì `event.actions.retry()`, đủ 10 thì `event.actions.abort()`.
     - `GotLoginInfo`: `saveCredentials(config.credentialsPath, event.data)`.
-  - Thành công: xóa `qr.png`, `notify("đã login: <tên hiển thị>")`, thoát 0. Thất bại: `notify("login chưa xong: <lý do>")`, thoát 1.
+  - Thành công: xóa `qr.png`, in "đã login: <tên hiển thị>", thoát 0. Thất bại: in "login chưa xong: " + `describeError(e)`, thoát 1.
 - [ ] **Step 2: Viết `src/run.js`** theo thứ tự:
   1. `loadConfig` → `createNotifier` → `openStore`. Lỗi cấu hình: in ra, thoát 2.
   2. Hàm `die(code, text)`: `await Promise.race([notify(text), chờ 10 giây])`, lưu cookie (mục 8), `store.close()`, `process.exit(code)`.
-  3. `loadCredentials`: `null` → `die(2, "cần login lại: chưa có phiên")`. `new Zalo({ selfListen: true, checkUpdate: false }).login(creds)`; lỗi: `isAuthError` → `die(2, "cần login lại: phiên bị từ chối")`, ngược lại → `die(1, "không kết nối được Zalo: <thông điệp>")`.
+  0. Dòng đầu tiên của cả `run.js` và `login.js`: `process.umask(0o077)` (file phiên, DB, sao lưu không cho người dùng khác trên máy đọc). **Mọi thông điệp lỗi đưa vào `notify` hay log đều qua `describeError(e)` của `src/describe-error.js`** — không bao giờ dùng `e.message` của lỗi từ zca-js (có chỗ thư viện nhét cả ngữ cảnh kèm cookie vào thông điệp).
+  3. `loadCredentials`: `null` → `die(2, "cần login lại: chưa có phiên")`; ném lỗi (file hỏng) → `die(2, "cần login lại: file phiên hỏng")`. `new Zalo({ selfListen: true, checkUpdate: false }).login(creds)`; lỗi: `isAuthError` → `die(2, "cần login lại: phiên bị từ chối (" + describeError(e) + ")")`, ngược lại → `die(1, "không kết nối được Zalo: " + describeError(e))`.
   4. `console.log` cấu hình socket máy chủ trả về (`api.getContext().settings.features.socket`), không in gì khác của context.
   5. Sự kiện `api.listener` — mỗi handler bọc `try/catch` toàn bộ, lỗi thì `notify("lỗi xử lý sự kiện: <thông điệp>")`:
      - `message`: chỉ `msg.type === ThreadType.Group`; `r = toRow(msg)`; `undoOf` → `markUndone`; row → `store.save(r, "live")`.
      - `undo`: nếu `undo.isGroup` → `store.markUndone(undo.threadId, String(undo.data.content.globalMsgId))`.
      - `group_event`: nếu `type` thuộc `leave`, `remove_member`, `block_member` và (`isSelf` hoặc `data.updateMembers` chứa `api.getOwnId()`) → `notify("bot đã bị đưa ra khỏi group <threadId>")`.
-     - `connected`: `state.connected = true`; hủy hẹn giờ báo rớt; nếu đã báo rớt thì `notify("đã kết nối lại")`; chạy đối soát với `live: false`.
-     - `disconnected`: `state.connected = false`; hẹn 2 phút, nếu vẫn chưa `connected` thì `notify("mất kết nối quá 2 phút (mã <code>)")` và ghi nhớ đã báo.
+     - `connected`: `state.connected = true`; hủy hẹn giờ báo rớt; nếu đã báo rớt thì `notify.ok("đã kết nối lại")`; `state.gapPossible = true`; gọi `runReconcile()`.
+     - `disconnected`: `state.connected = false`; `state.gapPossible = true`; hẹn 2 phút, nếu vẫn chưa `connected` thì `notify("mất kết nối quá 2 phút (mã <code>)")` và ghi nhớ đã báo.
      - `closed`: mã `3000` → `die(1, "tài khoản đang được mở ở nơi khác (Zalo Web?)")`; mã khác → `die(1, "kết nối đóng hẳn (mã <code>)")`.
      - `error`: `notify("lỗi listener: <thông điệp>")`.
   6. `api.listener.start({ retryOnClose: true })`.
-  7. Đối soát: một hàm `runReconcile(live)` có khóa để không chạy chồng (đang chạy thì bỏ qua lần gọi mới). Gọi `reconcile(...)`; ghi log `inserted` và `failedGroups` (chỉ số lượng và mã group). Kết quả `deaf` → `die(1, "kết nối điếc: bù được <n> tin lẽ ra phải nhận trực tiếp")`. Ném lỗi: `isAuthError` → `die(2, "cần login lại: phiên bị từ chối")`; khác → `state.reconcileOk = false`, ghi log. Thành công → `state.reconcileOk = true`. `setInterval(() => runReconcile(true), 15 * 60_000)`.
-  8. Lưu cookie mỗi 30 phút và trong `die`: `saveCredentials(path, { ...creds, cookie: api.getCookie().toJSON().cookies })`.
-  9. Healthcheck mỗi 5 phút: chỉ `fetch(config.healthcheckUrl)` khi `state.connected && state.reconcileOk`; nuốt lỗi.
+  7. Đối soát: một hàm `runReconcile()`, gọi khi `connected` và mỗi 15 phút (`setInterval`).
+     - Không chạy chồng: nếu đang chạy thì ghi nhớ "cần chạy lại" và chạy thêm đúng một lần ngay sau khi lần hiện tại xong (không bỏ qua).
+     - `live` = `!state.gapPossible` tại lúc bắt đầu lần chạy; ngay khi bắt đầu thì đặt `state.gapPossible = false`. Nghĩa là: chỉ coi tin thiếu là dấu hiệu "điếc" khi không có lần rớt nào kể từ lần đối soát thành công gần nhất. Lần chạy không thành công (ném lỗi hoặc có `failedGroups`) đặt lại `state.gapPossible = true`.
+     - Hạn chót: `Promise.race` với 10 phút (thư viện không đặt timeout cho request). Quá hạn → `die(1, "đối soát treo quá 10 phút")`.
+     - Kết quả `deaf` → `die(1, "kết nối điếc: bù được <n> tin lẽ ra phải nhận trực tiếp")`.
+     - `truncatedGroups` không rỗng → `notify("bot đã ngừng quá 7 ngày: <k> group có khoảng tin không lấy lại được")`.
+     - Thành công = không ném lỗi và `failedGroups` rỗng → `state.reconcileOk = true`, đặt bộ đếm lỗi về 0.
+     - Không thành công → `state.reconcileOk = false`, tăng bộ đếm; ghi log số group lỗi và `error` của từng group (đã an toàn, từ `describeError`). Đủ 3 lần liên tiếp → `notify("đối soát thất bại 3 lần liên tiếp: <error đầu tiên>")`. **Không** dùng `isAuthError` ở đây và không thoát: lỗi API bất kỳ không có nghĩa là phiên hỏng; healthcheck ngừng ping sẽ báo.
+  8. Lưu cookie mỗi 30 phút và trong `die`: `saveCredentials(path, { ...creds, cookie: api.getCookie().toJSON().cookies })`, bọc `try/catch` — `saveCredentials` từ chối dữ liệu sai dạng và giữ nguyên file cũ; lỗi thì `notify("không lưu được phiên: " + describeError(e))`, không thoát.
+  9. Nhịp sống mỗi 5 phút: chỉ gọi `notify.ok()` khi `state.connected && state.reconcileOk`.
   10. Sao lưu: mỗi giờ `backupIfDue(store, config.backupDir, <ngày hôm nay>)`; lỗi → `notify`.
   11. `SIGINT`/`SIGTERM`: lưu cookie, `store.close()`, thoát 0, không thông báo.
   12. `uncaughtException`/`unhandledRejection`: `die(1, "lỗi không lường trước: <thông điệp>")`.
-- [ ] **Step 3: Viết `README.md`:** thêm đối tác (`mkdir tenants/<tên>`, chép `tenant.env.example` thành `.env`, tạo check trên healthchecks.io chu kỳ 5 phút, ân hạn 10 phút); `npm run login -- <tên>` rồi chuyển tiếp ảnh QR trong Telegram cho đối tác; chạy lâu dài `pm2 start src/run.js --name <tên> --exp-backoff-restart-delay=5000 --stop-exit-codes 2 -- <tên>`; bảng ý nghĩa từng tin báo và việc phải làm; cảnh báo không mở Zalo Web bằng tài khoản bot; cảnh báo đặt `DATA_DIR` ngoài OneDrive trước khi dùng dữ liệu thật.
-- [ ] **Step 4: Kiểm bằng tay với tài khoản phụ.** `npm run login -- test` → ảnh QR tới Telegram, quét, có `credentials.json`. `npm start -- test` → gửi 3 tin vào một group, `SELECT count(*), source FROM messages GROUP BY source` cho thấy 3 tin `live` mới. Dừng (Ctrl+C), chạy lại: không cần QR.
+- [ ] **Step 3: Viết `README.md`:** thêm đối tác (`mkdir tenants/<tên>`, chép `tenant.env.example` thành `.env`, tạo check trên healthchecks.io chu kỳ 5 phút, ân hạn 10 phút); `npm run login -- <tên>` rồi gửi file `qr.png` (đường dẫn in trên màn hình) cho đối tác trong 100 giây; cách cấu hình kênh báo (email…) trên healthchecks.io; chạy lâu dài `pm2 start src/run.js --name <tên> --exp-backoff-restart-delay=5000 --stop-exit-codes 2 -- <tên>`; bảng ý nghĩa từng tin báo và việc phải làm; cảnh báo không mở Zalo Web bằng tài khoản bot; cảnh báo đặt `DATA_DIR` ngoài OneDrive trước khi dùng dữ liệu thật; yêu cầu máy chạy bot đồng bộ giờ (NTP) — lệch quá 2 phút sẽ làm bot báo "điếc" sai hoặc bỏ sót lỗ hổng rất mới; không chạy hai tiến trình cho cùng một đối tác.
+- [ ] **Step 4: Kiểm bằng tay với tài khoản phụ.** `npm run login -- test` → mở `qr.png` theo đường dẫn in ra, quét, có `credentials.json`. `npm start -- test` → gửi 3 tin vào một group, `SELECT count(*), source FROM messages GROUP BY source` cho thấy 3 tin `live` mới. Dừng (Ctrl+C), chạy lại: không cần QR.
 - [ ] **Step 5: Đối chiếu giả định với dữ liệu thật** (in tạm `raw` của vài bản ghi từ SQLite, không qua log). Sai điểm nào thì sửa code và test của Task 2/4/5:
   - Cùng một tin đến qua `message` và qua `getCloudMessage` có cùng `threadId` và cùng `data.msgId` không. **Nếu khác, khử trùng và phát hiện "điếc" đều sai — phải sửa trước khi làm gì tiếp.**
   - Tin thu hồi trong trang cloud có đúng `msgType === "chat.undo"` và `content.globalMsgId` không; `globalMsgId` của sự kiện `undo` có bằng `msg_id` đã lưu không.
@@ -329,3 +341,48 @@ Không viết code mới trừ khi phép đo chỉ ra lỗi. Ghi từng kết qu
 - [ ] **Step 4: Phiên và QR.** Login QR khi đối tác đang mở Zalo PC: PC có bị đá không. Ghi lại ngày phiên cookie hết hiệu lực nếu xảy ra trong 7 ngày.
 - [ ] **Step 5: Chạy 7 ngày** dưới pm2. Mỗi ngày đối chiếu số tin của một group với `SELECT count(*) FROM messages WHERE group_id = ? AND ts BETWEEN ? AND ?`. Ghi số tin `backfill` mỗi ngày và số lần "kết nối điếc".
 - [ ] **Step 6:** Commit `docs: phase 1 measurements`.
+
+### Task 8: Thay thông báo Telegram bằng healthchecks.io
+
+Chủ dự án bỏ Telegram: không muốn token hay mã chat. Tạm thời mọi thông báo đi qua healthchecks.io; bot chỉ biết URL của check.
+
+**Files:**
+- Modify (viết lại): `src/notify.js`, `test/notify.test.js`
+- Modify: `src/config.js`, `test/config.test.js`, `tenant.env.example`
+
+**Interfaces:**
+- Produces:
+  - `loadConfig(tenantName, dataDir?) → { name, dir, dbPath, credentialsPath, qrPath, backupDir, healthcheckUrl }`. Không còn `telegramToken`, `telegramChatIds`. `HEALTHCHECK_URL` bắt buộc và phải bắt đầu bằng `https://`; thiếu → lỗi "thiếu biến bắt buộc HEALTHCHECK_URL"; sai dạng → lỗi chứa "HEALTHCHECK_URL phải là URL https" (không in giá trị).
+  - `createNotifier({ tenant, url, fetch = globalThis.fetch }) → notify`, với `notify(text): Promise<void>` và `notify.ok(text = ""): Promise<void>`.
+
+- [ ] **Step 1: Viết test thất bại** (fetch giả ghi lại lời gọi; `console.log`/`console.error` giả trong từng test):
+
+```js
+// notify, với url = "https://hc.example/ping/UUID"
+test("notify gửi POST tới <url>/fail với nội dung có tiền tố tên đối tác", async () => {
+  await notify("mất kết nối");
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, "https://hc.example/ping/UUID/fail");
+  assert.equal(calls[0].method, "POST");
+  assert.equal(calls[0].body, "[acme] mất kết nối");
+});
+test("notify.ok(text) gửi POST tới <url> với nội dung có tiền tố; notify.ok() gửi nội dung rỗng", async () => {});
+test("url có dấu / ở cuối không tạo ra //fail", async () => {});
+test("mọi lời gọi có AbortSignal", async () => {});
+test("fetch ném lỗi, trả 500, hoặc trả 404: notify và notify.ok không ném", async () => {});
+test("nội dung notify và notify.ok(text) được ghi ra console.log; notify.ok() rỗng thì không ghi", async () => {});
+test("không lộ URL ra log", async () => {
+  // fetch ném TypeError("Failed to parse URL from https://hc.example/ping/UUID/fail") → mọi thứ console.error/console.log nhận được không chứa "UUID" và không chứa "hc.example"
+});
+test("hai lần notify cùng nội dung đều được gửi (không gộp trùng, không hàng đợi)", async () => {});
+// config
+test("đọc cấu hình hợp lệ: chỉ cần HEALTHCHECK_URL", () => { /* không còn khóa telegramToken, telegramChatIds trong kết quả */ });
+test("thiếu HEALTHCHECK_URL hoặc để trống → nêu đúng tên biến", () => {});
+test("HEALTHCHECK_URL không phải https → lỗi, thông điệp không chứa giá trị", () => { /* "http://x", "abc" */ });
+```
+
+- [ ] **Step 2:** `npm test` — FAIL.
+- [ ] **Step 3: Viết lại `src/notify.js`.** Mỗi lời gọi: `fetch(target, { method: "POST", body, signal: AbortSignal.timeout(10_000) })`. Lỗi và mã trả về khác 2xx chỉ `console.error`, sau khi thay mọi chỗ xuất hiện của `url` (và của `new URL(url).host`) bằng `***`. Xóa hết phần Telegram: hàng đợi, gộp trùng, `photo`, phân loại 4xx. Sửa `src/config.js`, `tenant.env.example` (chỉ còn `HEALTHCHECK_URL=`), và các test cấu hình cũ về Telegram.
+- [ ] **Step 4:** `npm test` — PASS. `grep -ri telegram src test tenant.env.example` không còn kết quả.
+- [ ] **Step 5:** Commit `feat: notify through healthchecks.io, drop Telegram`.
+
