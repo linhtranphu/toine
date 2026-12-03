@@ -13,6 +13,8 @@ export function loadConfig(tenantName, dataDir = process.env.DATA_DIR ?? "tenant
   const env = parseEnv(fs.readFileSync(envPath, "utf8"));
   for (const key of REQUIRED)
     if (!env[key]?.trim()) throw new Error(`thiếu biến bắt buộc ${key} trong ${envPath}`);
+  const telegramChatIds = env.TELEGRAM_CHAT_ID.split(",").map((s) => s.trim()).filter(Boolean);
+  if (!telegramChatIds.length) throw new Error(`thiếu biến bắt buộc TELEGRAM_CHAT_ID trong ${envPath}`);
   return {
     name: tenantName,
     dir,
@@ -21,7 +23,7 @@ export function loadConfig(tenantName, dataDir = process.env.DATA_DIR ?? "tenant
     qrPath: path.join(dir, "qr.png"),
     backupDir: path.join(dir, "backups"),
     telegramToken: env.TELEGRAM_BOT_TOKEN.trim(),
-    telegramChatIds: env.TELEGRAM_CHAT_ID.split(",").map((s) => s.trim()).filter(Boolean),
+    telegramChatIds,
     healthcheckUrl: env.HEALTHCHECK_URL.trim(),
   };
 }

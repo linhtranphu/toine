@@ -47,3 +47,10 @@ test("thiếu từng biến bắt buộc thì nêu đúng tên biến", () => {
   for (const key of ["TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "HEALTHCHECK_URL"])
     assert.throws(() => loadConfig(tenantMissing(key), tmp), new RegExp(`thiếu biến bắt buộc ${key}\\b`));
 });
+test("danh sách chat rỗng sau khi tách thì báo thiếu TELEGRAM_CHAT_ID", () => {
+  for (const [i, v] of [",", " , ", "", "\" \""].entries())
+    assert.throws(
+      () => loadConfig(makeTenant(`e${i}`, { ...FULL, TELEGRAM_CHAT_ID: v }), tmp),
+      /thiếu biến bắt buộc TELEGRAM_CHAT_ID\b/,
+    );
+});
