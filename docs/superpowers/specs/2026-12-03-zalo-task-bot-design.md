@@ -136,12 +136,12 @@ Bảng `messages`, khóa chính `(group_id, msg_id)`:
 Một hàm đối soát duy nhất, chạy khi listener vừa `connected` và định kỳ mỗi 15 phút:
 
 1. Lấy danh sách group bot đang tham gia.
-2. Với từng group: gọi `getCloudMessage` từ tin mới nhất lùi về cũ, lưu từng tin, dừng khi gặp một trang mà mọi tin đều đã có, hoặc hết `hasMore`, hoặc chạm trần 7 ngày.
+2. Với từng group: gọi `getCloudMessage` từ tin mới nhất lùi về cũ, lưu từng tin, dừng khi đã lùi qua **mốc đã đối soát** của group đó, hoặc hết `hasMore`, hoặc chạm trần 7 ngày. Group xong không lỗi thì mốc được đẩy lên thời điểm bắt đầu lần chạy (trừ 2 phút dự phòng); group lỗi giữa chừng giữ mốc cũ để lần sau làm lại.
 3. Giãn cách giữa các lời gọi để không dồn dập lên Zalo.
 
-Con trỏ là theo từng group và theo "gặp tin đã có", không phải "tin mới nhất toàn bảng" — nếu không, tin trực tiếp đến sau khi nối lại sẽ che mất lỗ hổng.
+Mốc lưu theo từng group trong SQLite (sống qua lần khởi động lại). Không dừng theo "gặp tin đã có" hay "tin mới nhất toàn bảng": tin trực tiếp đến sau khi nối lại có thể lấp đầy trang đầu và che mất lỗ hổng phía sau.
 
-Đối soát cũng là máy dò kết nối "điếc": nếu lần chạy định kỳ tìm thấy tin mà listener đang `connected` lẽ ra phải nhận trực tiếp (tin cũ hơn 2 phút, chưa có trong bảng), thì thông báo "kết nối điếc" và thoát mã 1 để pm2 chạy lại. Lời gọi đối soát thất bại vì phiên hỏng cũng được xử lý như phiên hỏng lúc khởi động.
+Đối soát cũng là máy dò kết nối "điếc": nếu lần chạy định kỳ tìm thấy tin mà listener đang `connected` lẽ ra phải nhận trực tiếp (tin cũ hơn 2 phút, chưa có trong bảng, thuộc group đã có mốc), thì thông báo "kết nối điếc" và thoát mã 1 để pm2 chạy lại. Lời gọi đối soát thất bại vì phiên hỏng cũng được xử lý như phiên hỏng lúc khởi động.
 
 ### Kết nối
 

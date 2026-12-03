@@ -83,7 +83,7 @@ test("thiếu từng biến bắt buộc thì nêu đúng tên biến", () => {
     - Thường: `{ group_id: threadId, msg_id: String(data.msgId), sender_id: data.uidFrom, sender_name: data.dName, ts: Number(data.ts), type: data.msgType, text: typeof data.content === "string" ? data.content : null, raw: JSON.stringify(message) }`.
     - `data.msgType === "chat.undo"` và có `data.content.globalMsgId` → `{ undoOf: String(data.content.globalMsgId), group_id: threadId }`.
     - Thiếu `data.msgId` hoặc `threadId` → `null`.
-  - `openStore(dbPath) → { save(row, source: "live" | "backfill"): boolean, markUndone(groupId, msgId): void, hasGroup(groupId): boolean, count(groupId?): number, backup(destPath): void, close(): void }`. `save` trả `true` khi chèn mới.
+  - `openStore(dbPath) → { save(row, source: "live" | "backfill"): boolean, markUndone(groupId, msgId): void, verifiedTs(groupId): number | null, setVerifiedTs(groupId, ts): void, count(groupId?): number, backup(destPath): void, close(): void }`. `save` trả `true` khi chèn mới.
   - `backupIfDue(store, backupDir, today: string /* YYYY-MM-DD */, keep = 7) → boolean` — tạo `<backupDir>/<today>.sqlite` nếu chưa có, rồi xóa bớt để còn `keep` file mới nhất theo tên.
 
 - [ ] **Step 1: Viết test thất bại** (`openStore(":memory:")`, riêng backup dùng file tạm):
@@ -119,7 +119,7 @@ test("cùng msg_id ở hai group là hai bản ghi", () => {
   s.save(toRow(msg("100")), "live"); s.save(toRow(msg("100", { g: "g2" })), "live");
   assert.equal(s.count(), 2); assert.equal(s.count("g2"), 1);
 });
-test("hasGroup", () => { /* false khi chưa có tin của group; true sau khi lưu */ });
+test("verifiedTs: null khi chưa đặt; setVerifiedTs rồi đọc lại; đặt lần hai ghi đè; riêng từng group", () => {});
 test("markUndone đánh dấu, không xóa; mã không tồn tại thì không ném", () => {});
 test("backupIfDue: tạo khi chưa có, bỏ qua khi đã có, giữ 7 file mới nhất", () => {
   // tạo sẵn 8 file 2026-11-20..27.sqlite; backupIfDue(s, dir, "2026-12-03") → true, còn 7 file, có 2026-12-03, mất 2 file cũ nhất
@@ -128,7 +128,7 @@ test("backupIfDue: tạo khi chưa có, bỏ qua khi đã có, giữ 7 file mớ
 ```
 
 - [ ] **Step 2:** `npm test` — FAIL.
-- [ ] **Step 3: Viết `src/store.js`** bằng `DatabaseSync` của `node:sqlite`. Bảng `messages(group_id TEXT, msg_id TEXT, sender_id TEXT, sender_name TEXT, ts INTEGER, type TEXT, text TEXT, raw TEXT NOT NULL, undone INTEGER NOT NULL DEFAULT 0, source TEXT NOT NULL, PRIMARY KEY (group_id, msg_id))`, chỉ mục `(group_id, ts)`. `PRAGMA journal_mode = WAL`. `save` dùng `INSERT OR IGNORE`, trả `changes === 1`. `backup` dùng `VACUUM INTO ?`.
+- [ ] **Step 3: Viết `src/store.js`** bằng `DatabaseSync` của `node:sqlite`. Bảng `messages(group_id TEXT, msg_id TEXT, sender_id TEXT, sender_name TEXT, ts INTEGER, type TEXT, text TEXT, raw TEXT NOT NULL, undone INTEGER NOT NULL DEFAULT 0, source TEXT NOT NULL, PRIMARY KEY (group_id, msg_id))`, chỉ mục `(group_id, ts)`. Bảng `sync(group_id TEXT PRIMARY KEY, verified_ts INTEGER NOT NULL)` cho mốc đã đối soát. `PRAGMA journal_mode = WAL`. `save` dùng `INSERT OR IGNORE`, trả `changes === 1`. `backup` dùng `VACUUM INTO ?`.
 - [ ] **Step 4:** `npm test` — PASS.
 - [ ] **Step 5:** Commit `feat: message store with dedup and daily backup`.
 
@@ -171,27 +171,33 @@ test("photo gửi multipart tới /sendPhoto với caption có tiền tố; lỗ
 - Test: `test/reconcile.test.js`
 
 **Interfaces:**
-- Consumes: `toRow`, `store.save`, `store.markUndone`, `store.hasGroup`; từ zca-js: `api.getAllGroups() → { gridVerMap: { [groupId]: string } }`, `api.getCloudMessage(groupId, lastMsgId?, { isOld }) → { groupMsgs: GroupMessage[], lastMsgId, hasMore: 0|1, isOld: 0|1, isFiltered: 0|1 }` (một trang tối đa 50 tin, từ mới về cũ; ném `ZaloApiError` mã `-69` khi hết).
+- Consumes: `toRow`, `store.save`, `store.markUndone`, `store.verifiedTs`, `store.setVerifiedTs`; từ zca-js: `api.getAllGroups() → { gridVerMap: { [groupId]: string } }`, `api.getCloudMessage(groupId, lastMsgId?, { isOld }) → { groupMsgs: GroupMessage[], lastMsgId, hasMore: 0|1, isOld: 0|1, isFiltered: 0|1 }` (một trang tối đa 50 tin, từ mới về cũ; ném `ZaloApiError` mã `-69` khi hết).
 - Produces: `reconcile({ api, store, toRow, live: boolean, now = Date.now, sleep, pageDelayMs = 1500, maxAgeMs = 7 * 86_400_000, deafAfterMs = 120_000 }) → Promise<{ inserted: number, deaf: boolean, failedGroups: string[] }>`. Ném lỗi chỉ khi `getAllGroups` hỏng.
 
 - [ ] **Step 1: Viết test thất bại** với API giả (mỗi group là một mảng tin từ mới về cũ, cắt trang 50):
 
 ```js
+// "mốc" = store.verifiedTs(group): thời điểm mà mọi tin cũ hơn nó đã được đối soát xong
 test("group đã đủ tin: một lời gọi, inserted 0", async () => {});
 test("lấp lỗ hổng nằm sau tin trực tiếp mới hơn", async () => {
-  // cloud: m1..m10 (m10 mới nhất). store có m1..m4 và m9, m10. → inserted 4 (m5..m8), source "backfill"
+  // cloud: m1..m10 (m10 mới nhất). store có m1..m4 và m9, m10; mốc nằm giữa m4 và m5. → inserted 4 (m5..m8), source "backfill"
+});
+test("lỗ hổng nằm sau hơn 50 tin trực tiếp mới hơn vẫn được lấp", async () => {
+  // cloud 120 tin; store có 60 tin mới nhất; mốc cũ hơn tin thứ 100 → không dừng ở trang 1 dù trang 1 toàn tin đã có; inserted 40+
 });
 test("lùi nhiều trang, truyền lại lastMsgId và isOld của trang trước", async () => {
-  // cloud 120 tin, store rỗng → 3 lời gọi, inserted 120
+  // cloud 120 tin, store rỗng, chưa có mốc → 3 lời gọi, inserted 120
 });
-test("dừng khi gặp trang không có tin mới", async () => { /* store có 60 tin mới nhất trong 200 → dừng sau trang 2 */ });
-test("dừng ở trần 7 ngày", async () => { /* không gọi tiếp khi tin cũ nhất của trang đã quá maxAgeMs */ });
+test("dừng khi tin cũ nhất của trang đã cũ hơn mốc", async () => { /* cloud 200 tin, mốc nằm trong trang 2 → đúng 2 lời gọi */ });
+test("chưa có mốc: lùi tới trần 7 ngày rồi dừng", async () => {});
 test("dừng khi hasMore = 0, khi trang rỗng, khi lastMsgId không đổi, khi lỗi mã -69", async () => {});
+test("group xong không lỗi: mốc mới = thời điểm bắt đầu lần chạy − deafAfterMs", async () => {});
+test("group lỗi giữa chừng: mốc giữ nguyên", async () => {});
 test("tin thu hồi trong trang: gọi markUndone, không lưu như tin thường", async () => {});
-test("deaf: live = true, group đã có tin, tìm thấy tin thiếu cũ hơn 2 phút", async () => { /* deaf === true */ });
+test("deaf: live = true, group đã có mốc, tìm thấy tin thiếu cũ hơn 2 phút", async () => { /* deaf === true */ });
 test("không deaf: tin thiếu mới dưới 2 phút", async () => {});
 test("không deaf: live = false", async () => {});
-test("không deaf: group mới, chưa có tin nào trong store", async () => { /* inserted > 0, deaf === false */ });
+test("không deaf: group mới, chưa có mốc", async () => { /* inserted > 0, deaf === false */ });
 test("một group ném lỗi: các group khác vẫn chạy, group lỗi nằm trong failedGroups", async () => {});
 test("sleep(pageDelayMs) được gọi giữa các lời gọi API", async () => {});
 ```
@@ -202,22 +208,30 @@ test("sleep(pageDelayMs) được gọi giữa các lời gọi API", async () =
 ```
 groups = Object.keys((await api.getAllGroups()).gridVerMap)
 với mỗi groupId, trong try/catch (lỗi mã -69 = dừng bình thường; lỗi khác → failedGroups):
-  known = store.hasGroup(groupId)          // lấy TRƯỚC khi lưu gì
+  started = now()
+  mark = store.verifiedTs(groupId)                 // null = group mới
+  floor = max(mark ?? 0, started - maxAgeMs)
   cursor = undefined; isOld = false
   lặp:
     page = await api.getCloudMessage(groupId, cursor, { isOld })
-    fresh = 0; oldest = Infinity
+    oldest = Infinity
     với mỗi m trong page.groupMsgs (try/catch từng tin):
       r = toRow(m); bỏ qua nếu null
       nếu r.undoOf: store.markUndone(r.group_id, r.undoOf); tiếp
       oldest = min(oldest, r.ts)
       nếu store.save(r, "backfill"):
-        fresh++; inserted++
-        nếu live && known && now() - r.ts > deafAfterMs: deaf = true
-    dừng nếu: page.groupMsgs rỗng | fresh === 0 | !page.hasMore | oldest < now() - maxAgeMs | page.lastMsgId === cursor
+        inserted++
+        nếu live && mark !== null && started - r.ts > deafAfterMs: deaf = true
+    dừng nếu: page.groupMsgs rỗng | !page.hasMore | oldest < floor | page.lastMsgId === cursor
     cursor = page.lastMsgId; isOld = page.isOld
     await sleep(pageDelayMs)
+  store.setVerifiedTs(groupId, started - deafAfterMs)   // chỉ khi group xong không lỗi (kể cả dừng vì -69)
   await sleep(pageDelayMs)
+```
+
+Không dừng theo "trang toàn tin đã có": sau khi nối lại, tin trực tiếp mới có thể lấp đầy trang đầu trong khi lỗ hổng nằm ở trang sau.
+
+```
 ```
 
 - [ ] **Step 4:** `npm test` — PASS.
