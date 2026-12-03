@@ -9,16 +9,24 @@ Bot lưu trữ tin nhắn group Zalo, mỗi đối tác (tenant) một tiến tr
 - Mỗi đối tác một check trên [healthchecks.io](https://healthchecks.io): **Period 5 phút, Grace 10 phút**. Kênh báo (email, Slack…) cấu hình ở mục *Integrations* của project trên healthchecks.io; bot chỉ gửi ping, không tự gửi email.
 - Đồng hồ máy chạy bot đồng bộ NTP. Lệch quá 2 phút sẽ làm bot báo "điếc" sai hoặc bỏ sót khoảng tin rất mới.
 
+## Thư mục dữ liệu
+
+Mọi lệnh dưới đây chạy **từ thư mục gốc của repo**. Thư mục dữ liệu là `$DATA_DIR`, mặc định `tenants` (đường dẫn tương đối tính từ thư mục đang đứng). Khi dùng dữ liệu thật, đặt `DATA_DIR` là một đường dẫn tuyệt đối ngoài OneDrive và dùng **cùng một giá trị** cho `npm run login`, `pm2 start` và các lệnh tạo thư mục:
+
+```sh
+export DATA_DIR=/duong/dan/tuyet/doi/bot-zalo-data   # bỏ qua dòng này để dùng mặc định "tenants"
+```
+
 ## Thêm đối tác
 
 ```sh
-mkdir tenants/<tên>
-cp tenant.env.example tenants/<tên>/.env
+mkdir -p "${DATA_DIR:-tenants}/<tên>"
+cp tenant.env.example "${DATA_DIR:-tenants}/<tên>/.env"
 ```
 
-Điền `HEALTHCHECK_URL` (URL ping của check, dạng `https://hc-ping.com/...`) vào `tenants/<tên>/.env`. URL này là bí mật: ai có nó đều gửi được tin báo giả.
+Điền `HEALTHCHECK_URL` (URL ping của check, dạng `https://hc-ping.com/...`) vào `${DATA_DIR:-tenants}/<tên>/.env`. URL này là bí mật: ai có nó đều gửi được tin báo giả.
 
-`<tên>` chỉ gồm chữ, số, `-`, `_`. Thư mục dữ liệu mặc định là `tenants/`; đổi bằng biến môi trường `DATA_DIR`.
+`<tên>` chỉ gồm chữ, số, `-`, `_`.
 
 ## Đăng nhập (QR)
 
@@ -32,17 +40,22 @@ npm run login -- <tên>
    ```
 2. Gửi cho đối tác đường dẫn HTTPS mà cloudflared in ra, **kèm** `/<mã>` ở cuối (thiếu mã thì trang trả 404).
 3. Đối tác mở trang, quét QR bằng Zalo trên điện thoại của tài khoản bot. QR hết hạn thì trang tự đổi mã mới (tối đa 10 lần).
-4. Terminal hỏi `Tài khoản vừa đăng nhập: <tên>. Lưu phiên? (y/n)`. Kiểm tra đúng tài khoản rồi gõ `y`. Phiên được lưu vào `tenants/<tên>/credentials.json`.
+4. Terminal hỏi `Tài khoản vừa đăng nhập: <tên>. Lưu phiên? (y/n)`. Kiểm tra đúng tài khoản rồi gõ `y`. Phiên được lưu vào `${DATA_DIR:-tenants}/<tên>/credentials.json` (nhớ chạy `npm run login` với cùng `DATA_DIR` như bot).
 5. Tắt cloudflared.
 
 ## Chạy lâu dài
 
+Từ thư mục gốc của repo, trong cùng shell đã đặt `DATA_DIR` (pm2 ghi nhớ môi trường lúc `start`):
+
 ```sh
 pm2 start src/run.js --name <tên> --exp-backoff-restart-delay=5000 --stop-exit-codes 2 -- <tên>
 pm2 save
+pm2 startup   # chỉ cần một lần mỗi máy: in ra một lệnh, chạy lệnh đó để bot tự chạy lại sau khi khởi động máy
 ```
 
-Nếu dùng `DATA_DIR`, đặt nó trong môi trường khi chạy `pm2 start`. Xem log: `pm2 logs <tên>`. Dừng: `pm2 stop <tên>`.
+**Sau lần chạy đầu tiên, kiểm tra check trên healthchecks.io chuyển sang "up" trong khoảng 5 phút.** Check mới không báo gì cho tới ping đầu tiên, nên nếu bot hỏng ngay từ đầu sẽ không có cảnh báo nào. Không thấy "up" thì xem `pm2 logs <tên>`.
+
+Xem log: `pm2 logs <tên>`. Dừng: `pm2 stop <tên>`.
 
 Sau khi bot thoát mã 2 (cần login lại): chạy lại phần *Đăng nhập* rồi `pm2 restart <tên>`.
 
@@ -66,11 +79,13 @@ Bot ping healthchecks.io mỗi 5 phút khi đang kết nối và lần đối so
 | `cần login lại: phiên bị từ chối (...)` | Zalo không nhận phiên đã lưu (thoát 2). Có thể là lỗi mạng tạm thời lúc đăng nhập | Thử `pm2 restart <tên>` một lần; vẫn báo thì đăng nhập lại |
 | `không kết nối được Zalo: ...` | Đăng nhập lỗi do mạng hoặc Zalo (thoát 1) | pm2 tự chạy lại; lặp lại nhiều lần thì kiểm tra mạng |
 | `không mở được cơ sở dữ liệu: ...` | Không mở được file SQLite (thoát 2) | Kiểm tra quyền, dung lượng đĩa, file `messages.sqlite` |
+| `không kết nối được Zalo: đăng nhập treo` | Đăng nhập không xong sau 2 phút (thoát 1) | pm2 tự chạy lại; lặp lại thì kiểm tra mạng |
 | `mất kết nối quá 2 phút (mã ...)` | Kết nối realtime rớt chưa nối lại được | Thường tự hết; tin bị lỡ sẽ được bù khi nối lại |
-| `đã kết nối lại` | Nối lại sau tin báo trên (ping thành công) | Không cần làm gì |
+| `mất kết nối quá 2 phút (chưa kết nối lần nào)` | Đã đăng nhập nhưng kết nối realtime chưa mở được sau 2 phút | Xem `pm2 logs`; thường tự hết |
+| `đã kết nối lại` | Nối lại sau tin báo trên, khi đối soát gần nhất ổn (ping thành công) | Không cần làm gì. Nếu đối soát chưa ổn thì không có tin này; check tự "up" lại ở nhịp sống đầu tiên sau khi đối soát thành công |
 | `kết nối đóng hẳn (mã ...)` | Hết lượt thử nối lại (thoát 1) | pm2 tự chạy lại |
-| `tài khoản đang được mở ở nơi khác (Zalo Web?)` | Tài khoản bot vừa mở trên Zalo Web/PC khác (thoát 1) | Đăng xuất phiên kia. Không mở Zalo Web bằng tài khoản bot |
-| `lỗi listener: ...` | Kết nối realtime báo lỗi | Theo dõi; đi kèm tin rớt kết nối thì xử lý theo tin đó |
+| `tài khoản đang được mở ở nơi khác (Zalo Web?)` | Tài khoản bot vừa mở trên Zalo Web/PC khác; Zalo đóng kết nối với mã 3000 (thoát 1) | Đăng xuất phiên kia. Không mở Zalo Web bằng tài khoản bot |
+| `lỗi listener: <tên lỗi>` | Không giải mã được một gói tin realtime (chỉ ghi tên lỗi; phần còn lại của gói được bù ở lần đối soát sau) | Theo dõi; lặp lại nhiều thì báo người phát triển. Lỗi websocket khi nối lại chỉ ghi `lỗi websocket` vào log, không báo |
 | `lỗi xử lý sự kiện: ...` | Một sự kiện (tin, thu hồi…) xử lý lỗi; các sự kiện sau vẫn chạy | Xem `pm2 logs`; lặp lại thì báo người phát triển |
 | `bot đã bị đưa ra khỏi group <id>` | Tài khoản bot rời / bị xóa / bị chặn khỏi group | Liên hệ đối tác thêm lại bot nếu cần |
 | `kết nối điếc: bù được <n> tin lẽ ra phải nhận trực tiếp` | Kết nối realtime đang mở nhưng không nhận tin (thoát 1, tin đã được bù) | pm2 tự chạy lại; lặp lại thì kiểm tra đồng hồ máy (NTP) |
@@ -78,7 +93,7 @@ Bot ping healthchecks.io mỗi 5 phút khi đang kết nối và lần đối so
 | `đối soát thất bại 3 lần liên tiếp: ...` | Bù tin lỗi 3 lần liền (mỗi 15 phút); bot vẫn chạy nhưng ngừng ping | Xem `pm2 logs`; có thể phiên đã hỏng → đăng nhập lại |
 | `bot đã ngừng quá 7 ngày: <k> group có khoảng tin không lấy lại được` | Bot ngừng quá 7 ngày; tin cũ hơn 7 ngày trong khoảng đó không bù được | Ghi nhận khoảng trống với đối tác |
 | `không lưu được phiên: ...` | Không ghi được cookie mới (file cũ giữ nguyên) | Kiểm tra quyền ghi / dung lượng đĩa |
-| `sao lưu thất bại: ...` | Sao lưu hằng ngày (`tenants/<tên>/backups/`, giữ 7 bản) lỗi | Kiểm tra dung lượng đĩa |
+| `sao lưu thất bại: ...` | Sao lưu hằng ngày (`${DATA_DIR:-tenants}/<tên>/backups/`, giữ 7 bản) lỗi | Kiểm tra dung lượng đĩa |
 | `không khởi động được listener: ...` | Không mở được kết nối realtime (thoát 1) | pm2 tự chạy lại |
 | `lỗi không lường trước: ...` | Lỗi chưa xử lý trong code (thoát 1) | pm2 tự chạy lại; báo người phát triển kèm `pm2 logs` |
 

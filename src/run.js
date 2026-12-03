@@ -38,6 +38,7 @@ const die = (code, text) => (bot ? bot.die(code, text) : earlyDie(code, text));
 
 process.on("uncaughtException", (e) => die(1, "lỗi không lường trước: " + describeError(e)));
 process.on("unhandledRejection", (e) => die(1, "lỗi không lường trước: " + describeError(e)));
+// SIGTERM during die: stop() is a no-op (already stopped) and we exit 0 at once, possibly before die's notify is sent.
 for (const sig of ["SIGINT", "SIGTERM"]) {
   process.on(sig, () => {
     try { if (bot) bot.stop(); else store?.close(); } catch { /* exit regardless */ }
@@ -60,13 +61,21 @@ try {
 if (creds === null) await die(2, "cần login lại: chưa có phiên");
 
 let api;
+const LOGIN_HUNG = Symbol("login hung");
+let loginTimer;
 try {
   // logging off: zca-js logs raw error objects, which can carry request context with the cookie
-  api = await new Zalo({ selfListen: true, checkUpdate: false, logging: false }).login(creds);
+  api = await Promise.race([
+    new Zalo({ selfListen: true, checkUpdate: false, logging: false }).login(creds),
+    new Promise((r) => { loginTimer = setTimeout(() => r(LOGIN_HUNG), 120_000); }), // the library sets no request timeout
+  ]);
 } catch (e) {
   if (isAuthError(e)) await die(2, "cần login lại: phiên bị từ chối (" + describeError(e) + ")");
   else await die(1, "không kết nối được Zalo: " + describeError(e));
+} finally {
+  clearTimeout(loginTimer);
 }
+if (api === LOGIN_HUNG) await die(1, "không kết nối được Zalo: đăng nhập treo");
 
 bot = startBot({ api, store, notify, config, creds, exit: (code) => process.exit(code) });
 console.log(`[run] ${config.name}: đã đăng nhập, đang lắng nghe`);

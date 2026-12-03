@@ -111,14 +111,42 @@ test("group_event: bot bị đưa ra → notify; thành viên khác → không",
   b.listener.emit("group_event", { type: "join", threadId: "g7", isSelf: true, data: { updateMembers: [{ id: "me" }] } });
   assert.deepEqual(b.failures, []);
   b.listener.emit("group_event", { type: "remove_member", threadId: "g7", isSelf: false, data: { updateMembers: [{ id: "me" }] } });
-  b.listener.emit("group_event", { type: "leave", threadId: "g8", isSelf: true, data: { updateMembers: [] } });
+  b.listener.emit("group_event", { type: "leave", threadId: "g8", isSelf: true, data: {} }); // no updateMembers: isSelf decides
   assert.equal(b.failures.length, 2);
   assert.match(b.failures[0], /đã bị đưa ra khỏi group g7/);
   assert.match(b.failures[1], /đã bị đưa ra khỏi group g8/);
 });
 
+test("group_event: tài khoản bot xóa người khác (isSelf do là người thực hiện) → không báo", (t) => {
+  const b = setup(t);
+  b.listener.emit("group_event", { type: "remove_member", threadId: "g7", isSelf: true, data: { sourceId: "me", updateMembers: [{ id: "u2" }] } });
+  b.listener.emit("group_event", { type: "block_member", threadId: "g7", isSelf: true, data: { sourceId: "me", updateMembers: [] } });
+  assert.deepEqual(b.failures, []);
+});
+
+test("không có connected nào trong 2 phút đầu → notify 'mất kết nối quá 2 phút'", (t) => {
+  const b = setup(t);
+  t.mock.timers.tick(2 * MIN - 1);
+  assert.deepEqual(b.failures, []);
+  t.mock.timers.tick(1);
+  assert.equal(b.failures.length, 1);
+  assert.match(b.failures[0], /mất kết nối quá 2 phút/);
+  t.mock.timers.tick(10 * MIN);
+  assert.equal(b.failures.length, 1);
+});
+
+test("connected trước 2 phút đầu → không notify", async (t) => {
+  const b = setup(t);
+  t.mock.timers.tick(MIN);
+  b.listener.emit("connected");
+  t.mock.timers.tick(10 * MIN);
+  await flush();
+  assert.deepEqual(b.failures, []);
+});
+
 test("disconnected rồi im 2 phút → đúng một notify 'mất kết nối quá 2 phút'", (t) => {
   const b = setup(t);
+  b.listener.emit("connected");
   b.listener.emit("disconnected", 1006, "");
   b.listener.emit("disconnected", 1006, "");
   t.mock.timers.tick(2 * MIN);
@@ -139,12 +167,22 @@ test("disconnected rồi connected trong 2 phút → không notify gì", async (
   assert.ok(!b.oks.includes("đã kết nối lại"));
 });
 
-test("sau khi đã báo rớt, connected → notify.ok('đã kết nối lại')", (t) => {
+test("sau khi đã báo rớt, connected (đối soát đang ổn) → notify.ok('đã kết nối lại')", async (t) => {
   const b = setup(t);
+  b.listener.emit("connected");
+  await flush();
   b.listener.emit("disconnected", 1006, "");
   t.mock.timers.tick(2 * MIN);
   b.listener.emit("connected");
   assert.deepEqual(b.oks, ["đã kết nối lại"]);
+});
+
+test("sau khi đã báo rớt, connected khi đối soát chưa ổn → không notify.ok", async (t) => {
+  const b = setup(t);
+  t.mock.timers.tick(2 * MIN); // never connected: reported, reconcile never succeeded
+  b.listener.emit("connected");
+  await flush();
+  assert.deepEqual(b.oks, []);
 });
 
 test("closed 3000 → notify 'đang được mở ở nơi khác' rồi exit(1)", async (t) => {
@@ -153,6 +191,44 @@ test("closed 3000 → notify 'đang được mở ở nơi khác' rồi exit(1)"
   await flush();
   assert.match(b.failures[0], /đang được mở ở nơi khác/);
   assert.deepEqual(b.exits, [1]);
+});
+
+test("disconnected 3000 (thư viện sẽ thử lại) → cũng notify 'đang được mở ở nơi khác' rồi exit(1)", async (t) => {
+  const b = setup(t);
+  b.listener.emit("connected");
+  b.listener.emit("disconnected", 3000, "");
+  await flush();
+  assert.deepEqual(b.failures, ["tài khoản đang được mở ở nơi khác (Zalo Web?)"]);
+  assert.deepEqual(b.exits, [1]);
+});
+
+test("listener error là Error → notify chỉ tên lỗi, không có message", async (t) => {
+  const b = setup(t);
+  b.listener.emit("error", new SyntaxError("Unexpected token in JSON: SECRET nội dung"));
+  assert.deepEqual(b.failures, ["lỗi listener: SyntaxError"]);
+  const logged = [...console.log.mock.calls, ...console.error.mock.calls].map((c) => c.arguments.join(" ")).join("\n");
+  assert.doesNotMatch(logged, /SECRET/);
+});
+
+test("listener error không phải Error → không notify, chỉ log 'lỗi websocket'", (t) => {
+  const b = setup(t);
+  b.listener.emit("error", { type: "error", message: "SECRET" });
+  assert.deepEqual(b.failures, []);
+  const logged = console.error.mock.calls.map((c) => c.arguments.join(" ")).join("\n");
+  assert.match(logged, /lỗi websocket/);
+  assert.doesNotMatch(logged, /SECRET/);
+});
+
+test("listener error (cả hai loại) → lần đối soát sau live false", async (t) => {
+  const b = setup(t);
+  b.listener.emit("connected"); await flush();             // false
+  t.mock.timers.tick(15 * MIN); await flush();            // true
+  b.listener.emit("error", new SyntaxError("x"));
+  t.mock.timers.tick(15 * MIN); await flush();            // false
+  t.mock.timers.tick(15 * MIN); await flush();            // true
+  b.listener.emit("error", { type: "error" });
+  t.mock.timers.tick(15 * MIN); await flush();            // false
+  assert.deepEqual(b.runs, [false, true, false, true, false]);
 });
 
 test("closed mã khác → notify 'kết nối đóng hẳn' rồi exit(1)", async (t) => {
@@ -218,11 +294,28 @@ test("live: false sau connected/disconnected, true khi không rớt; lần lỗi
   b.listener.emit("connected"); await flush();                 // 1: false
   t.mock.timers.tick(15 * MIN); await flush();                // 2: true
   b.listener.emit("disconnected", 1006, "");
-  t.mock.timers.tick(15 * MIN); await flush();                // 3: false (gap)
+  b.listener.emit("connected"); await flush();                 // 3: false (gap)
   t.mock.timers.tick(15 * MIN); await flush();                // 4: true, fails
   t.mock.timers.tick(15 * MIN); await flush();                // 5: false
   t.mock.timers.tick(15 * MIN); await flush();                // 6: true
   assert.deepEqual(lives, [false, true, false, true, false, true]);
+});
+
+test("connected lần hai đặt gapPossible → lần đối soát đó live false", async (t) => {
+  const b = setup(t);
+  b.listener.emit("connected"); await flush();
+  t.mock.timers.tick(15 * MIN); await flush();
+  b.listener.emit("connected"); await flush();
+  assert.deepEqual(b.runs, [false, true, false]);
+});
+
+test("đang mất kết nối thì live luôn false, kể cả lần chạy thứ hai liên tiếp", async (t) => {
+  const b = setup(t);
+  b.listener.emit("connected"); await flush();
+  b.listener.emit("disconnected", 1006, "");
+  t.mock.timers.tick(15 * MIN); await flush();
+  t.mock.timers.tick(15 * MIN); await flush();
+  assert.deepEqual(b.runs, [false, false, false]);
 });
 
 test("deaf → notify 'kết nối điếc' rồi exit(1)", async (t) => {
@@ -277,6 +370,24 @@ test("đối soát không bao giờ xong → sau 10 phút notify 'đối soát t
   assert.deepEqual(b.exits, [1]);
 });
 
+for (const late of ["resolve", "reject"]) {
+  test(`hết hạn đối soát rồi lần chạy treo mới ${late} → không die lần hai, không đổi trạng thái`, async (t) => {
+    const c = controlled();
+    const b = setup(t, { reconcile: c.fn });
+    b.listener.emit("connected");
+    t.mock.timers.tick(10 * MIN);
+    await flush();
+    assert.deepEqual(b.exits, [1]);
+    const before = { ...b.bot.state };
+    if (late === "resolve") c.pending[0].resolve({ ...OK, deaf: true, truncatedGroups: ["g1"] });
+    else c.pending[0].reject(new Error("muộn"));
+    await flush();
+    assert.deepEqual(b.exits, [1]);
+    assert.deepEqual(b.failures, ["đối soát treo quá 10 phút"]);
+    assert.deepEqual(b.bot.state, before);
+  });
+}
+
 // ---------- Nhịp sống, cookie, sao lưu, dừng ----------
 
 test("không có nhịp sống trước lần đối soát thành công đầu tiên", async (t) => {
@@ -323,6 +434,7 @@ test("lưu cookie mỗi 30 phút với cookie đã chuyển đổi", (t) => {
 test("lưu cookie lỗi → notify 'không lưu được phiên', bot vẫn chạy", (t) => {
   let tries = 0;
   const b = setup(t, { saveCredentials: () => { tries++; throw new Error("sai dạng"); } });
+  b.listener.emit("connected");
   t.mock.timers.tick(60 * MIN);
   assert.equal(tries, 2);
   assert.match(b.failures[0], /không lưu được phiên: Error: sai dạng/);
@@ -332,6 +444,7 @@ test("lưu cookie lỗi → notify 'không lưu được phiên', bot vẫn ch�
 test("kiểm tra sao lưu mỗi giờ; lỗi → notify, bot vẫn chạy", (t) => {
   let tries = 0;
   const b = setup(t, { backupIfDue: (store, dir, today) => { tries++; assert.equal(dir, "/d/backups"); assert.equal(today, "2026-12-03"); throw new Error("đầy đĩa"); } });
+  b.listener.emit("connected");
   t.mock.timers.tick(60 * MIN - 1);
   assert.equal(tries, 0);
   t.mock.timers.tick(1);
@@ -386,4 +499,11 @@ test("stop() → không còn hẹn giờ nào, handler không làm gì nữa", a
   assert.equal(b.backups.length, 0);
   assert.deepEqual(b.failures, []);
   assert.deepEqual(b.exits, []);
+});
+
+test("stop() trước 2 phút đầu → hẹn giờ báo rớt bị hủy", (t) => {
+  const b = setup(t);
+  b.bot.stop();
+  t.mock.timers.tick(60 * MIN);
+  assert.deepEqual(b.failures, []);
 });

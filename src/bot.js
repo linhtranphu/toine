@@ -27,6 +27,7 @@ export function startBot({ api, store, notify, config, creds, exit, deps = {} })
   const intervals = [];
   let dropTimer = null;
   let dropReported = false;
+  let dropCode; // close code of the latest drop; undefined until the first one
   let deadlineTimer = null;
   let running = false;
   let rerun = false;
@@ -75,7 +76,7 @@ export function startBot({ api, store, notify, config, creds, exit, deps = {} })
   }
 
   async function reconcileOnce() {
-    const live = !state.gapPossible;
+    const live = !state.gapPossible && state.connected;
     state.gapPossible = false;
     const HUNG = Symbol("hung");
     let result, error;
@@ -150,7 +151,9 @@ export function startBot({ api, store, notify, config, creds, exit, deps = {} })
   on("group_event", (ev) => {
     if (!LEFT.has(ev.type)) return;
     const me = String(api.getOwnId());
-    if (ev.isSelf || ev.data?.updateMembers?.some((m) => String(m?.id) === me))
+    const members = ev.data?.updateMembers;
+    // isSelf is also true when the bot account is the actor (sourceId): only a fallback when members are missing
+    if (Array.isArray(members) ? members.some((m) => String(m?.id) === me) : ev.isSelf)
       notify(`bot đã bị đưa ra khỏi group ${ev.threadId}`);
   });
 
@@ -160,31 +163,48 @@ export function startBot({ api, store, notify, config, creds, exit, deps = {} })
     dropTimer = null;
     if (dropReported) {
       dropReported = false;
-      notify.ok("đã kết nối lại");
+      if (state.reconcileOk) notify.ok("đã kết nối lại"); // otherwise the check stays down until a reconcile succeeds
     }
     state.gapPossible = true;
     runReconcile();
   });
 
+  // Counts from the first drop (or from start-up), reported once until `connected`.
+  function armDropTimer() {
+    if (dropTimer || dropReported) return;
+    dropTimer = setTimeout(() => {
+      dropTimer = null;
+      if (state.connected) return;
+      dropReported = true;
+      notify(`mất kết nối quá 2 phút (${dropCode === undefined ? "chưa kết nối lần nào" : "mã " + dropCode})`);
+    }, 2 * MIN);
+  }
+
+  const KICKED = "tài khoản đang được mở ở nơi khác (Zalo Web?)";
+
   on("disconnected", (code) => {
     state.connected = false;
     state.gapPossible = true;
-    if (dropTimer || dropReported) return; // counting from the first drop, reported once
-    dropTimer = setTimeout(() => {
-      dropTimer = null;
-      if (state.connected || state.stopped) return;
-      dropReported = true;
-      notify(`mất kết nối quá 2 phút (mã ${code})`);
-    }, 2 * MIN);
+    dropCode = code;
+    // the library may retry 3000 (server's close_and_retry_codes), and then `closed` never comes
+    if (code === DUPLICATE_CONNECTION) return die(1, KICKED);
+    armDropTimer();
   });
 
   on("closed", (code) => {
-    die(1, code === DUPLICATE_CONNECTION ? "tài khoản đang được mở ở nơi khác (Zalo Web?)" : `kết nối đóng hẳn (mã ${code})`);
+    die(1, code === DUPLICATE_CONNECTION ? KICKED : `kết nối đóng hẳn (mã ${code})`);
   });
 
-  on("error", (e) => notify("lỗi listener: " + describeError(e)));
+  // A decode failure drops the rest of that batch: the next reconcile must not count backfilled messages as deaf.
+  // Error messages here can hold decrypted message content, so only the name goes out; non-Errors are websocket events.
+  on("error", (e) => {
+    state.gapPossible = true;
+    if (e instanceof Error) notify("lỗi listener: " + e.name);
+    else console.error("lỗi websocket");
+  });
 
-  const every = (ms, fn) => intervals.push(setInterval(() => { if (!state.stopped) fn(); }, ms));
+  // no stopped-guard here: clearTimers() is what ends them
+  const every = (ms, fn) => intervals.push(setInterval(fn, ms));
   every(15 * MIN, runReconcile);
   every(30 * MIN, () => saveCookie());
   every(5 * MIN, () => { if (state.connected && state.reconcileOk) notify.ok(); });
@@ -198,6 +218,7 @@ export function startBot({ api, store, notify, config, creds, exit, deps = {} })
     console.error("[bot] không đọc được cấu hình socket: " + describeError(e));
   }
 
+  armDropTimer(); // also alerts when `connected` never arrives
   try {
     api.listener.start({ retryOnClose: true });
   } catch (e) {
