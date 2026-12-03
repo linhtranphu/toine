@@ -8,22 +8,27 @@ export function createNotifier({ tenant, token, chatIds, fetch = globalThis.fetc
   const queue = [];
   let tail = Promise.resolve(); // serialises calls so queue order holds
 
-  // true on success. Never throws; logs only the message (the URL holds the token).
+  // every logged string goes through here: error messages can embed the URL, which holds the token
+  const log = (msg) => console.error(token ? String(msg).replaceAll(token, "***") : String(msg));
+
+  // "ok" | "permanent" (HTTP 4xx except 429: retrying cannot help) | "retry" (thrown, timeout, 429, 5xx). Never throws.
   async function post(method, chatId, build) {
     try {
       const res = await fetch(`${base}/${method}`, { ...build(chatId), signal: AbortSignal.timeout(TIMEOUT_MS) });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return true;
+      if (res.ok) return "ok";
+      const permanent = res.status >= 400 && res.status < 500 && res.status !== 429;
+      log(`[notify] ${method} thất bại: HTTP ${res.status}${permanent ? " (không gửi lại)" : ""}`);
+      return permanent ? "permanent" : "retry";
     } catch (e) {
-      console.error(`[notify] ${method} thất bại: ${e?.message ?? e}`);
-      return false;
+      log(`[notify] ${method} thất bại: ${e?.message ?? e}`);
+      return "retry";
     }
   }
 
-  // true only if every chat got it
+  // true when no chat needs a retry
   async function sendAll(method, build) {
     const results = await Promise.all(chatIds.map((id) => post(method, id, build)));
-    return results.every(Boolean);
+    return !results.includes("retry");
   }
 
   const sendText = (text) => sendAll("sendMessage", (chat_id) => ({
@@ -51,7 +56,7 @@ export function createNotifier({ tenant, token, chatIds, fetch = globalThis.fetc
   }
 
   const guarded = (fn) => {
-    const p = tail.then(fn).catch((e) => console.error(`[notify] lỗi: ${e?.message ?? e}`));
+    const p = tail.then(fn).catch((e) => log(`[notify] lỗi: ${e?.message ?? e}`));
     tail = p;
     return p;
   };

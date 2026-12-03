@@ -63,7 +63,7 @@ test("tin gửi hỏng được gửi lại, đúng thứ tự, trước tin k�
   assert.deepEqual(texts(), ["[acme] d", "[acme] d"]); // hàng đợi đã rỗng
 });
 
-test("một chat hỏng thì tin vào hàng đợi và gửi lại cho mọi chat", async (t) => {
+test("một chat lỗi tạm thời (ném lỗi) thì tin vào hàng đợi và gửi lại cho mọi chat", async (t) => {
   t.mock.method(console, "error", () => {});
   let n = 0;
   const flaky = createNotifier({
@@ -74,6 +74,54 @@ test("một chat hỏng thì tin vào hàng đợi và gửi lại cho mọi cha
   calls = [];
   await flaky("b");
   assert.deepEqual(texts(), ["[acme] a", "[acme] a", "[acme] b", "[acme] b"]);
+});
+
+test("lỗi 4xx (trừ 429) là vĩnh viễn: ghi log trạng thái, không gửi lại, không vào hàng đợi", async (t) => {
+  const err = t.mock.method(console, "error", () => {});
+  const bad = createNotifier({
+    tenant: "acme", token: "TOKEN", chatIds: ["A", "B"], now: () => clock,
+    fetch: async (url, init) => {
+      const chat = JSON.parse(init.body).chat_id;
+      calls.push({ body: init.body });
+      return chat === "A" ? { ok: false, status: 403 } : { ok: true, status: 200 };
+    },
+  });
+  for (const x of ["a", "b", "c"]) await bad(x);
+  assert.equal(calls.length, 6); // mỗi tin một lần cho mỗi chat, không gửi lại
+  assert.deepEqual(calls.filter((c) => JSON.parse(c.body).chat_id === "B").map((c) => JSON.parse(c.body).text),
+    ["[acme] a", "[acme] b", "[acme] c"]);
+  assert.ok(err.mock.calls.flatMap((c) => c.arguments).join(" ").includes("403"));
+});
+
+test("429 và 5xx là lỗi tạm thời: vào hàng đợi", async (t) => {
+  t.mock.method(console, "error", () => {});
+  for (const status of [429, 500, 503]) {
+    mode = String(status);
+    const n = createNotifier({
+      tenant: "acme", token: "TOKEN", chatIds: ["1"], now: () => clock,
+      fetch: async (url, init) => { calls.push({ body: init.body }); return mode === "ok" ? { ok: true } : { ok: false, status }; },
+    });
+    calls = [];
+    await n("a");
+    mode = "ok";
+    calls = [];
+    await n("b");
+    assert.deepEqual(texts(), ["[acme] a", "[acme] b"], `status ${status}`);
+    clock += 100_000;
+  }
+});
+
+test("token trong thông báo lỗi của fetch bị thay bằng *** trước khi ghi log", async (t) => {
+  const err = t.mock.method(console, "error", () => {});
+  const leaky = createNotifier({
+    tenant: "acme", token: "TOKEN", chatIds: ["1"], now: () => clock,
+    fetch: async () => { throw new TypeError("Failed to parse URL from https://api.telegram.org/botTOKEN/sendMessage"); },
+  });
+  await leaky("a");
+  const out = err.mock.calls.flatMap((c) => c.arguments).join(" ");
+  assert.ok(out.length > 0);
+  assert.ok(!out.includes("TOKEN"));
+  assert.ok(out.includes("***"));
 });
 
 test("hàng đợi tối đa 20 tin, bỏ tin cũ nhất", async (t) => {
