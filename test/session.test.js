@@ -58,3 +58,18 @@ test("isAuthError", () => {
   assert.equal(isAuthError("ZaloApiError"), false);
   assert.equal(isAuthError({ name: "ZaloApiError" }), false);
 });
+
+test("save: dữ liệu sai thì ném trước khi ghi, file cũ còn nguyên, thông báo nêu đường dẫn không nêu nội dung", () => {
+  saveCredentials(file, creds);
+  const bads = [
+    { ...creds, cookie: null }, { ...creds, cookie: "SECRET" }, { ...creds, imei: "" },
+    { ...creds, userAgent: undefined }, { ...creds, imei: 5 },
+  ];
+  for (const bad of bads) {
+    assert.throws(() => saveCredentials(file, bad), (e) => e.message.includes(file) && !e.message.includes("SECRET"));
+    assert.deepEqual(loadCredentials(file), creds);
+    assert.equal(fs.existsSync(file + ".tmp"), false);
+  }
+  assert.throws(() => saveCredentials(path.join(dir, "new.json"), { ...creds, imei: "" }));
+  assert.equal(fs.existsSync(path.join(dir, "new.json")), false);
+});

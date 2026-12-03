@@ -2,6 +2,18 @@ import fs from "node:fs";
 
 const isNonEmptyString = (v) => typeof v === "string" && v !== "";
 
+// Throws naming the path and the bad field names only, never the values.
+function validate(c, path) {
+  const bad = [];
+  if (!c || typeof c !== "object") bad.push("cookie", "imei", "userAgent");
+  else {
+    if (!c.cookie || typeof c.cookie !== "object") bad.push("cookie");
+    if (!isNonEmptyString(c.imei)) bad.push("imei");
+    if (!isNonEmptyString(c.userAgent)) bad.push("userAgent");
+  }
+  if (bad.length) throw new Error(`File phiên đăng nhập thiếu hoặc sai trường ${bad.join(", ")}: ${path}`);
+}
+
 // Error messages carry the path only, never the file contents (it holds the login cookie).
 export function loadCredentials(path) {
   let text;
@@ -17,18 +29,13 @@ export function loadCredentials(path) {
   } catch {
     throw new Error(`File phiên đăng nhập không phải JSON hợp lệ: ${path}`);
   }
-  const bad = [];
-  if (!c || typeof c !== "object") bad.push("cookie", "imei", "userAgent");
-  else {
-    if (!c.cookie || typeof c.cookie !== "object") bad.push("cookie");
-    if (!isNonEmptyString(c.imei)) bad.push("imei");
-    if (!isNonEmptyString(c.userAgent)) bad.push("userAgent");
-  }
-  if (bad.length) throw new Error(`File phiên đăng nhập thiếu hoặc sai trường ${bad.join(", ")}: ${path}`);
+  validate(c, path);
   return { cookie: c.cookie, imei: c.imei, userAgent: c.userAgent };
 }
 
-export function saveCredentials(path, { cookie, imei, userAgent }) {
+export function saveCredentials(path, creds) {
+  validate(creds, path);
+  const { cookie, imei, userAgent } = creds;
   const tmp = `${path}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify({ cookie, imei, userAgent }));
   fs.renameSync(tmp, path);
