@@ -1,141 +1,207 @@
-# Bot Zalo nhắc việc — thiết kế
+# Bot Zalo nhắc việc — spec
 
-Ngày: 2026-12-03. Dự án thử nghiệm cá nhân.
+Ngày: 2026-12-03 (bản 2, sau vòng phản biện độc lập đối chiếu mã nguồn `zca-js` 2.4.0).
 
 ## Mục đích
 
-Một tài khoản Zalo cá nhân (tài khoản phụ) được add vào các group. Bot đọc tin nhắn, rút ra ai đang nợ việc gì, và nhắc từng người. Chủ bot phải biết ngay khi bot mất kết nối để login lại.
+Chủ dự án là nhà cung cấp dịch vụ bot Zalo cho các đối tác. Mỗi đối tác có một tài khoản Zalo cá nhân nối với một bản bot riêng. Bot nằm trong các group của đối tác, lưu tin nhắn, rút ra ai đang nợ việc gì và nhắc từng người.
 
-## Trọng tâm và thứ tự làm
+**Trọng tâm: giữ kết nối và lưu tin nhắn không sót.** Tính năng nhắc việc chỉ làm sau khi nền này đã được chứng minh trên tài khoản thật.
 
-Trọng tâm là giữ kết nối và lưu tin nhắn không sót. Làm thành hai giai đoạn:
+## Hai giai đoạn
 
-- **Giai đoạn 1 — nền:** kết nối, lưu tin, bù tin sau khi rớt, thông báo, chạy nhiều đối tác. Xong khi một bot chạy liên tục 7 ngày trên tài khoản thật, số tin lưu khớp với group khi đối chiếu bằng tay, và mỗi lần rớt đều có thông báo.
-- **Giai đoạn 2 — tính năng:** phân quyền, hỏi bot, nhắc cuối ngày. Chỉ bắt đầu sau khi giai đoạn 1 đạt.
+- **Giai đoạn 1 — nền:** kết nối, lưu tin, đối soát bù tin, thông báo, chạy nhiều đối tác.
+- **Giai đoạn 2 — tính năng:** phân quyền, hỏi bot, nhắc cuối ngày. Chỉ bắt đầu khi giai đoạn 1 đạt.
+
+Giai đoạn 1 đạt khi: một bot chạy 7 ngày liên tục trên tài khoản thật; số tin lưu khớp với group khi đối chiếu bằng tay; mọi lần rớt đều có thông báo; các phép đo ở mục "Phải đo" đã có kết quả ghi vào file này.
 
 ## Mục tiêu
 
-1. Lưu mọi tin nhắn văn bản của các group bot tham gia.
-2. Cuối ngày (mặc định 17:30, cấu hình được) đăng vào từng group danh sách việc còn mở, tag từng người.
-3. Người được phép tag bot trong group và hỏi thì bot trả lời dựa trên tin nhắn của group đó.
-4. Chủ bot quản lý quyền hỏi bằng tin nhắn riêng cho bot.
-5. Khi mất kết nối Zalo thì thông báo qua Telegram. (Tự login lại từ xa: chưa làm, xem "Không làm".)
-6. Chủ dự án là nhà cung cấp: mỗi đối tác có tài khoản Zalo riêng nối với một bản bot riêng.
+Giai đoạn 1:
+
+1. Lưu mọi tin nhắn của mọi group bot tham gia, không sót, không trùng, giữ nguyên bản gốc.
+2. Tự bù tin đã lỡ (khi bot tắt, khi rớt mạng, khi kết nối "điếc").
+3. Thông báo cho nhà cung cấp qua Telegram khi: mất kết nối, kết nối lại, cần login lại, bot bị đưa ra khỏi group, lỗi ghi dữ liệu. Khi tiến trình chết hoặc máy tắt thì dịch vụ giám sát bên ngoài báo.
+4. Mỗi đối tác một bản bot, dữ liệu tách biệt hoàn toàn.
+5. Login bằng QR: nhà cung cấp nhận ảnh QR, chuyển cho đối tác quét.
+
+Giai đoạn 2:
+
+6. Cuối ngày (mặc định 17:30) đăng vào từng group danh sách việc còn mở, tag từng người.
+7. Người được phép tag bot trong group và hỏi thì bot trả lời dựa trên tin nhắn của group đó.
+8. Chủ bot của từng đối tác quản lý quyền hỏi bằng tin nhắn riêng cho bot.
 
 ## Không làm
 
-- Tạm thời chưa làm xử lý mất kết nối: không gửi QR qua Telegram, không tự chạy lại luồng login, không xử lý riêng từng mã lỗi. Mất phiên thì nhà cung cấp chạy lại bot, lấy QR mới gửi cho đối tác quét.
-- Không có trang web tự đăng ký, thanh toán, quản trị cho đối tác; nhà cung cấp tự tay tạo từng bản bot.
-- Không tải nội dung ảnh, file, voice về và không phân tích chúng (chỉ lưu bản ghi tin nhắn; phân tích chỉ dùng văn bản).
-- Không có giao diện web, không tích hợp công cụ quản lý việc.
-- Không trả lời câu hỏi qua tin nhắn riêng (chỉ lệnh quản lý quyền của chủ bot).
-- Không lưu bảng "task" riêng: mỗi lần cần, LLM đọc lại tin nhắn 7 ngày gần nhất của group.
+- Không tự hồi phục phiên đăng nhập từ xa: khi cookie hỏng, bot báo "cần login lại" rồi dừng; nhà cung cấp chạy lệnh login bằng tay.
+- Không có trang web tự đăng ký, thanh toán, quản trị cho đối tác.
+- Không tải nội dung ảnh, file, voice về; chỉ lưu bản ghi tin nhắn. Phân tích chỉ dùng văn bản.
+- Không trả lời câu hỏi qua tin nhắn riêng (tin riêng chỉ dành cho lệnh quản lý quyền của chủ bot).
+- Không lưu bảng công việc riêng: mỗi lần cần, LLM đọc lại tin 7 ngày gần nhất của group.
+- Không proxy riêng từng đối tác (thư viện có tùy chọn `agent`, nhưng phần HTTP cần thêm thư viện fetch ngoài — để sau, khi có dấu hiệu Zalo chặn theo IP).
+- Chưa làm trước khi có khách trả tiền: mã hóa `credentials.json`, chính sách thời hạn giữ dữ liệu.
 
 ## Điều phải tránh
 
-- Bot trả lời hoặc phản hồi người không có quyền (kể cả câu "bạn không có quyền") — im lặng hoàn toàn.
-- Bot chết mà chủ bot không biết.
-- Lộ cookie Zalo, khóa API (để trong `.env` và file cookie, không commit).
+- Mất tin mà không ai biết.
+- Bot chết hoặc "điếc" mà không ai được báo.
+- Lộ cookie Zalo (toàn quyền tài khoản đối tác), token, hoặc nội dung tin nhắn — kể cả qua log.
+- Dữ liệu đối tác này lẫn sang đối tác khác.
+- (Giai đoạn 2) Bot phản hồi người không có quyền, dù chỉ là câu "bạn không có quyền".
 
 ## Ràng buộc
 
-- Zalo không có API chính thức cho việc này; dùng `zca-js` (không chính thức, vi phạm điều khoản Zalo, có thể bị khóa tài khoản hoặc gãy khi Zalo đổi giao thức).
-- Một tài khoản chỉ có một phiên web: mở Zalo Web/PC bằng tài khoản bot sẽ đá bot ra (`CloseReason.DuplicateConnection`).
+- Zalo không có API chính thức cho việc này. `zca-js` không chính thức, vi phạm điều khoản Zalo: tài khoản đối tác có thể bị khóa, và thư viện có thể gãy khi Zalo đổi giao thức.
+- Mỗi tài khoản chỉ có một phiên web: mở Zalo Web bằng tài khoản bot sẽ đá bot ra (mã đóng 3000).
+- QR đăng nhập sống đúng 100 giây.
+- Phụ thuộc npm duy nhất là `zca-js`; còn lại dùng sẵn có của Node 24 (`node:sqlite`, `node:test`, `fetch`).
 
 ## Các hướng đã cân nhắc
+
+Kết nối Zalo:
 
 | Hướng | Đánh đổi | Kết quả |
 |---|---|---|
 | Zalo Bot Platform chính thức | An toàn, nhưng không đọc được toàn bộ tin group | Loại |
 | Tự động hóa trình duyệt Zalo Web | Nặng, dễ gãy, rủi ro khóa như nhau | Loại |
-| `zca-js` | Nhẹ, có sẵn sự kiện tin nhắn và ngắt kết nối; rủi ro khóa tài khoản | Chọn |
+| `zca-js` | Nhẹ, có sự kiện tin nhắn, có API lấy lại tin theo group | Chọn |
 
 Nhiều đối tác:
 
 | Hướng | Đánh đổi | Kết quả |
 |---|---|---|
 | Mỗi đối tác một tiến trình, cùng code | Gần như không thêm code, dữ liệu tách sẵn; thêm đối tác bằng tay | Chọn |
-| Một hệ thống chung, đối tác tự đăng ký qua web | Tự phục vụ được; lớn hơn nhiều lần (web, đăng nhập, quản trị) | Để sau khi có khách thật |
+| Một hệ thống chung, tự đăng ký qua web | Tự phục vụ; lớn hơn nhiều lần | Để sau khi có khách thật |
 
-Lựa chọn của người viết thiết kế (chủ dự án chưa phản đối): Node.js + SQLite, Claude Haiku 5.5, thông báo qua Telegram, chạy thử trên máy cá nhân rồi chuyển VPS sau, nhà cung cấp tự tay tạo từng bản bot cho đối tác.
+Bù tin đã lỡ:
 
-Lưu ý ngoài kỹ thuật: khi cung cấp cho đối tác, rủi ro khóa tài khoản Zalo thuộc về đối tác, và nhà cung cấp trở thành bên xử lý dữ liệu cá nhân của thành viên các group — cần thỏa thuận với đối tác và tư vấn pháp lý trước khi thu tiền.
+| Hướng | Đánh đổi | Kết quả |
+|---|---|---|
+| `listener.requestOldMessages` | Không theo group, không phân trang, không rõ lấy tin cũ hay mới hơn con trỏ | Loại |
+| `getGroupChatHistory` | Zalo đã gỡ endpoint | Loại |
+| `api.getCloudMessage(groupId, lastMsgId)` theo từng group | 50 tin/trang, từ mới về cũ, có `hasMore`; phải tự lặp | Chọn |
 
-## Thiết kế
+Giữ kết nối sống:
 
-Một tiến trình Node duy nhất.
+| Hướng | Đánh đổi | Kết quả |
+|---|---|---|
+| Watchdog tự `stop()`/`start()` listener | Mã nguồn thư viện cho thấy làm vậy sẽ phá chính kết nối mới | Loại |
+| Để thư viện tự ping và tự thử lại; hỏng hẳn thì thoát cho pm2 chạy lại; phát hiện "điếc" bằng đối soát | Không tự viết logic kết nối nào | Chọn |
 
-### Kết nối và cảnh báo
+Lựa chọn của người viết (chủ dự án chưa phản đối): Node.js thuần, SQLite, Telegram để thông báo, Claude Haiku 5.5 cho giai đoạn 2, chạy thử trên máy cá nhân rồi chuyển VPS.
 
-- Khởi động: login bằng cookie đã lưu; nếu không có hoặc hỏng thì lưu ảnh QR vào `tenants/<tên>/qr.png` và in đường dẫn ra; nhà cung cấp gửi ảnh này cho đối tác, đối tác quét bằng Zalo của tài khoản bot; quét xong bot lưu cookie mới. QR của Zalo hết hạn nhanh (thời gian chính xác cần thử), hết hạn thì bot tạo QR mới đè lên file cũ — hai bên cần làm cùng lúc.
-- `listener.start({ retryOnClose: true })` (có sẵn trong thư viện, bật lên là xong).
-- Một hàm `notify(text)` duy nhất, hiện gửi Telegram. Gọi khi: `closed`, `error`, login thất bại lúc khởi động, và khi kết nối lại thành công (`connected` sau một lần rớt). Nội dung kèm tên đối tác và mã lý do.
-- Người nhận: `TELEGRAM_CHAT_ID` là danh sách, mặc định gồm nhà cung cấp; thêm chat của đối tác nếu muốn.
-- Mỗi 5 phút ping healthchecks.io; dịch vụ này báo nếu im quá 10 phút — bắt trường hợp tiến trình chết hoặc máy tắt, là lúc bot không tự báo được.
+## Thiết kế giai đoạn 1
 
-### Nhiều đối tác
+### Bố cục
 
-Mỗi đối tác là một tiến trình riêng chạy cùng một code, với thư mục riêng `tenants/<tên>/` chứa `.env`, file cookie và file SQLite. Không dùng chung dữ liệu nào giữa các đối tác. Thêm đối tác = tạo thư mục, điền `.env`, chạy, gửi `qr.png` cho đối tác quét. Một trình quản lý tiến trình (pm2) giữ các bản chạy và tự khởi động lại khi chết.
+Mỗi đối tác: thư mục `<DATA_DIR>/<tên>/` chứa `.env`, `credentials.json`, `messages.sqlite`, `backups/`. `DATA_DIR` mặc định là `tenants/` trong dự án (đã chặn trong `.gitignore`).
 
-Giới hạn đã biết: hợp với vài chục đối tác trên một máy; nhiều tài khoản Zalo chung một IP có thể tăng rủi ro bị khóa (chưa có số liệu). Khi cần đối tác tự phục vụ thì thiết kế lại thành hệ thống chung có trang web.
+Hai lệnh:
+
+- `login <tên>` — chạy tay, tương tác: tạo QR, chờ quét, lưu phiên.
+- `run <tên>` — chạy lâu dài dưới pm2: nghe, lưu, đối soát, thông báo.
+
+### Lệnh login
+
+1. Tạo QR; lưu `qr.png` và gửi ảnh qua Telegram (`sendPhoto`) cho nhà cung cấp, để chuyển tiếp cho đối tác trong 100 giây.
+2. QR hết hạn hoặc bị từ chối: tạo lại, tối đa 10 lần (khoảng 17 phút), rồi dừng với thông báo.
+3. Quét xong: ghi `credentials.json` (cookie, imei, userAgent), xóa `qr.png`, báo "đã login" kèm tên hiển thị của tài khoản.
+
+### Lệnh run — khởi động
+
+1. Đọc cấu hình. Sai hoặc thiếu: in rõ thiếu gì, thoát mã 2.
+2. Login bằng `credentials.json`:
+   - Không có file, hoặc Zalo từ chối phiên: thông báo "cần login lại", thoát mã 2. pm2 được cấu hình **không** khởi động lại với mã 2.
+   - Lỗi mạng: thoát mã 1, pm2 thử lại có giãn cách. Không được coi lỗi mạng là phiên hỏng.
+3. Ghi ra log cấu hình socket máy chủ trả về (mã nào được thử lại, bao nhiêu lần, chu kỳ ping) — không có trong thư viện, cần để hiểu hành vi rớt.
+4. Bật listener với `retryOnClose: true`, `selfListen: true`.
 
 ### Lưu tin
 
-SQLite (chế độ WAL), bảng `messages(msg_id PRIMARY KEY, group_id, sender_id, sender_name, ts, type, text, raw)`.
+Bảng `messages`, khóa chính `(group_id, msg_id)`:
 
-- Lưu mọi tin group, mọi loại. `raw` giữ nguyên JSON thư viện trả về, để tin không phải văn bản (ảnh, file, sticker) vẫn có dấu vết và sau này đọc lại được mà không mất gì. `text` chỉ có với tin văn bản; phần phân tích chỉ dùng `text`.
-- Ghi bằng `INSERT OR IGNORE` theo `msg_id`: tin đến trùng (do kết nối lại hoặc bù tin) không tạo bản ghi thứ hai.
-- Ghi xuống đĩa ngay khi nhận, trước mọi xử lý khác; lỗi ghi thì gọi `notify()`.
-- Tin bị thu hồi (`undo`): đánh dấu, không xóa.
-- Bật `selfListen` để tin do chính bot gửi cũng được lưu.
+`group_id, msg_id, sender_id, sender_name, ts, type, text, raw, undone, source`
 
-### Bù tin sau khi rớt
+- `msg_id` là mã toàn cục của Zalo, lưu dạng chuỗi. Sắp xếp theo `ts`, không theo `msg_id`.
+- `raw` là nguyên JSON thư viện trả về. `text` chỉ có khi nội dung là chuỗi.
+- `source` là `live` hoặc `backfill`, để đo được bao nhiêu tin đến qua đường bù.
+- Ghi bằng `INSERT OR IGNORE`: tin đến hai lần chỉ có một bản ghi.
+- Ghi xuống đĩa trước mọi xử lý khác. SQLite chế độ WAL.
+- Tin thu hồi: đánh dấu `undone` theo `globalMsgId` của sự kiện thu hồi, không xóa. Tin thu hồi đến qua đường bù cũng phải được nhận diện, không lưu như tin thường.
+- Mọi hàm xử lý sự kiện bọc lỗi toàn bộ: một tin lỗi không được làm rơi các tin còn lại trong cùng lô. Lỗi ghi thì thông báo.
+- Không ghi nội dung tin nhắn ra log.
 
-Mỗi lần `connected` (kể cả lần đầu), gọi `requestOldMessages(ThreadType.Group, <msg_id mới nhất đã lưu>)`; kết quả về qua sự kiện `old_messages` và đi qua cùng đường ghi như tin thường (trùng thì tự bỏ). Cách phân trang và Zalo cho lấy lùi bao xa chưa rõ từ tài liệu — phải đo trong giai đoạn 1; kết quả đo quyết định bot được phép rớt tối đa bao lâu mà không mất tin.
+### Đối soát bù tin
 
-### Phát hiện kết nối "chết lặng"
+Một hàm đối soát duy nhất, chạy khi listener vừa `connected` và định kỳ mỗi 15 phút:
 
-Kết nối có thể vẫn mở nhưng không còn nhận gì. Ghi lại thời điểm nhận sự kiện gần nhất; quá 30 phút không có gì thì đóng và mở lại listener (chỉ ghi log, vì group vắng ban đêm là bình thường). Chỉ gọi `notify()` nếu mở lại không thành công. Con số 30 phút sẽ chỉnh theo kết quả chạy 7 ngày.
+1. Lấy danh sách group bot đang tham gia.
+2. Với từng group: gọi `getCloudMessage` từ tin mới nhất lùi về cũ, lưu từng tin, dừng khi gặp một trang mà mọi tin đều đã có, hoặc hết `hasMore`, hoặc chạm trần 7 ngày.
+3. Giãn cách giữa các lời gọi để không dồn dập lên Zalo.
 
-### Khi kết nối hỏng hẳn
+Con trỏ là theo từng group và theo "gặp tin đã có", không phải "tin mới nhất toàn bảng" — nếu không, tin trực tiếp đến sau khi nối lại sẽ che mất lỗ hổng.
 
-Thư viện hết lượt thử lại (`closed`) hoặc lỗi không lường trước: thông báo rồi thoát tiến trình; pm2 khởi động lại có giãn cách tăng dần. Khởi động lại sẽ login bằng cookie; cookie hỏng thì tạo QR mới và thông báo "cần quét QR".
+Đối soát cũng là máy dò kết nối "điếc": nếu lần chạy định kỳ tìm thấy tin mà listener đang `connected` lẽ ra phải nhận trực tiếp (tin cũ hơn 2 phút, chưa có trong bảng), thì thông báo "kết nối điếc" và thoát mã 1 để pm2 chạy lại. Lời gọi đối soát thất bại vì phiên hỏng cũng được xử lý như phiên hỏng lúc khởi động.
+
+### Kết nối
+
+- Không tự viết logic kết nối lại, không tự `stop()`/`start()` listener.
+- `disconnected` (thư viện sẽ tự thử lại): ghi log; chỉ thông báo nếu sau 2 phút vẫn chưa `connected`.
+- `connected` sau một lần đã thông báo rớt: thông báo "đã kết nối lại", rồi chạy đối soát.
+- `closed` (thư viện bỏ cuộc): thông báo kèm mã, thoát mã 1. Riêng mã 3000 (tài khoản mở ở nơi khác): thông báo nói rõ điều đó.
+- Lỗi không lường trước của tiến trình: thông báo, thoát mã 1.
+- Mọi thông báo trước khi thoát phải được chờ gửi xong (tối đa 10 giây).
+- Mỗi 30 phút và khi thoát: ghi lại cookie hiện tại vào `credentials.json` (thư viện cập nhật cookie trong bộ nhớ, không tự lưu).
+- Bot bị đưa ra khỏi group, hoặc group giải tán: thông báo.
+
+### Thông báo
+
+- Một hàm `notify(text)`, gửi Telegram tới danh sách chat trong cấu hình (nhà cung cấp; có thể thêm đối tác). Mỗi tin bắt đầu bằng `[<tên đối tác>]`.
+- Không bao giờ ném lỗi, không bao giờ làm dừng việc lưu tin. Cùng một nội dung trong 60 giây chỉ gửi một lần.
+- Gửi thất bại (mất mạng): giữ trong hàng đợi trong bộ nhớ, gửi lại khi lần gửi kế tiếp thành công; tối đa 20 tin.
+- Giám sát bên ngoài (healthchecks.io), **bắt buộc**: bot ping mỗi 5 phút **chỉ khi listener đang `connected` và lần đối soát gần nhất thành công**. Im quá 15 phút thì dịch vụ báo. Đây là lưới cuối cho mọi trường hợp bot không tự báo được: tiến trình chết, máy tắt, mất mạng, treo.
 
 ### Sao lưu
 
-Mỗi ngày sao chép file SQLite của từng đối tác sang thư mục sao lưu, giữ 7 bản.
+Mỗi giờ kiểm: nếu hôm nay chưa có bản sao lưu thì tạo `backups/<YYYY-MM-DD>.sqlite` bằng `VACUUM INTO`, giữ 7 bản mới nhất. (Hẹn giờ 24 tiếng sẽ bị đặt lại mỗi lần pm2 khởi động lại; `VACUUM INTO` báo lỗi nếu file đã tồn tại.)
 
-### Quyền hỏi bot
+### Cấu hình (`.env` của từng đối tác)
 
-- `.env` có `OWNER_ID` (uid Zalo của chủ bot). Để lấy uid lần đầu: bot in ra log uid của bất kỳ ai nhắn riêng cho nó.
-- Bảng `permissions(user_id, group_id)`; `group_id = '*'` nghĩa là mọi group.
-- Chủ bot luôn có quyền ở mọi group.
-- Chỉ chủ bot dùng được lệnh, qua tin nhắn riêng với bot:
-  - `them <sđt> all` — cho phép ở mọi group
-  - `them <sđt> <tên group>` — cho phép ở một group (khớp tên không phân biệt hoa thường; nhiều group khớp thì bot liệt kê để chọn lại)
-  - `xoa <sđt>` — gỡ mọi quyền của người đó
-  - `ds` — liệt kê người được phép và phạm vi
-- Xác định người bằng số điện thoại (`findUser`). Giới hạn đã biết: người tắt "tìm bằng số điện thoại" sẽ không thêm được; khi gặp thì bổ sung cách thêm theo tên thành viên group.
-- Tin nhắn riêng từ người không phải chủ bot: bỏ qua.
+`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` (một hoặc nhiều, cách nhau dấu phẩy), `HEALTHCHECK_URL` — cả ba bắt buộc. Giai đoạn 2 thêm `OWNER_ID`, `ANTHROPIC_API_KEY`, `DAILY_TIME=17:30`.
 
-### Hỏi bot trong group
+Tên đối tác chỉ gồm chữ, số, `-`, `_`.
 
-Tin nhắn có tag bot + người gửi có quyền ở group đó → gửi câu hỏi và tin nhắn 7 ngày gần nhất của group cho LLM → trả lời ngay trong group (reply vào tin hỏi). Người không có quyền: im lặng.
+### Kiểm thử
 
-### Nhắc cuối ngày
+Test tự động cho logic thuần: đọc cấu hình; ánh xạ và lưu tin (trùng, tin không phải văn bản, tin thiếu mã, thu hồi); thông báo (không ném lỗi, gộp trùng, hàng đợi gửi lại); đối soát với API giả (dừng đúng chỗ, lấp được lỗ hổng nằm sau tin trực tiếp mới hơn, phát hiện "điếc", một group lỗi không chặn group khác).
 
-Đến giờ hẹn, với từng group có tin nhắn trong 7 ngày: LLM trả về danh sách `{user_id, việc, hạn nếu có}` còn mở → bot đăng một tin tổng hợp, tag từng người. Không có việc mở thì không đăng.
+Kiểm bằng tay với tài khoản thật: mục "Phải đo" và ba bài thử rớt — tắt mạng 5 phút; mở Zalo Web bằng tài khoản bot; dừng tiến trình 10 phút. Mỗi bài phải có thông báo và không sót tin.
 
-### Cấu hình (`.env`)
+## Phải đo trên tài khoản thật (đầu giai đoạn 1)
 
-Mỗi đối tác một file: `TENANT_NAME`, `OWNER_ID`, `ANTHROPIC_API_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` (một hoặc nhiều, cách nhau dấu phẩy), `HEALTHCHECK_URL`, `DAILY_TIME=17:30`.
+Mã nguồn thư viện không trả lời được những điều này; kết quả ghi vào cuối file.
+
+1. `getCloudMessage` lùi được bao xa (5 phút, 1 giờ, 8 giờ, 3 ngày offline) và giới hạn tần suất gọi. **Nếu không bù được tin sau vài giờ offline, thiết kế bù tin phải xem lại trước khi làm tiếp.**
+2. Cấu hình socket máy chủ trả về, và `closed` xảy ra thường xuyên đến mức nào khi mạng tốt (bộ đếm thử lại của thư viện không tự đặt lại).
+3. Phiên cookie sống bao lâu; điều gì làm nó mất hiệu lực.
+4. Login QR có đá phiên Zalo PC của đối tác không.
+5. `msg_id` có duy nhất toàn tài khoản không (thiết kế không phụ thuộc điều này nhờ khóa `(group_id, msg_id)`).
+
+## Thiết kế giai đoạn 2 (tóm tắt, sẽ chi tiết hóa khi giai đoạn 1 đạt)
+
+- **Quyền hỏi bot:** `OWNER_ID` là chủ bot của đối tác, luôn có quyền ở mọi group. Bảng `permissions(user_id, group_id)`, `group_id = '*'` là mọi group. Chỉ chủ bot ra lệnh, qua tin nhắn riêng: `them <sđt> all`, `them <sđt> <tên group>`, `xoa <sđt>`, `ds`. Xác định người bằng số điện thoại; người tắt tìm kiếm theo số thì chưa thêm được.
+- **Hỏi bot:** tin có tag bot từ người có quyền ở group đó → LLM đọc tin 7 ngày của group → trả lời trong group. Người không có quyền: im lặng.
+- **Nhắc cuối ngày:** mỗi group có tin trong 7 ngày → LLM trả danh sách việc còn mở theo người → một tin tổng hợp, tag từng người. Không có việc mở thì không đăng. Quyền chỉ áp dụng cho việc hỏi, không cho việc được nhắc.
+
+## Lưu ý ngoài kỹ thuật
+
+- Rủi ro khóa tài khoản Zalo thuộc về đối tác; phải nói rõ với họ.
+- Nhà cung cấp là bên xử lý dữ liệu cá nhân của thành viên các group: cần thỏa thuận với đối tác và tư vấn pháp lý trước khi thu tiền.
+- Thư mục dự án đang nằm trong OneDrive công ty. Chủ dự án đã quyết định chưa quan tâm trong lúc chỉ viết code. Trước khi chạy với dữ liệu thật của đối tác, phải đặt `DATA_DIR` ra ngoài OneDrive: cookie và tin nhắn sẽ bị đồng bộ lên đám mây công ty, và SQLite trong thư mục đồng bộ dễ hỏng.
 
 ## Để người xây quyết định
 
-- Cấu trúc file, thư viện cron/SQLite/Telegram cụ thể.
-- Câu chữ prompt cho LLM và định dạng tin nhắc.
-- Chống gửi thông báo dồn dập khi kết nối chập chờn (ví dụ gộp trong 1 phút).
-
-## Kiểm thử
-
-Test tự động cho phần logic thuần: ghi tin (trùng `msg_id` không nhân đôi, tin thường và tin bù đi chung một đường), phân tích lệnh của chủ bot và kiểm tra quyền (`them/xoa/ds`, phạm vi group vs `*`). Phần Zalo/Telegram/LLM kiểm tra bằng tay với tài khoản thật, gồm bài thử chủ động: tắt mạng 5 phút, mở Zalo Web bằng tài khoản bot, tắt tiến trình — mỗi trường hợp phải có thông báo và không sót tin.
+- Cấu trúc file và tên hàm.
+- Giãn cách cụ thể giữa các lời gọi đối soát (bắt đầu thận trọng, chỉnh theo phép đo 1).
+- Câu chữ thông báo.
+- (Giai đoạn 2) prompt cho LLM và định dạng tin nhắc.

@@ -1,5 +1,7 @@
 # Giai đoạn 1: kết nối và lưu tin — Implementation Plan
 
+> **LỖI THỜI — KHÔNG THỰC HIỆN.** Plan này viết theo spec bản 1. Spec bản 2 đã bỏ watchdog, đổi cách bù tin, tách lệnh login. Viết lại plan sau khi spec bản 2 được duyệt.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Một bot Zalo cho mỗi đối tác, giữ kết nối, lưu mọi tin nhắn group không sót không trùng, và thông báo Telegram khi rớt.
