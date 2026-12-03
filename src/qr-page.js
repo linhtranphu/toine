@@ -1,0 +1,66 @@
+import http from "node:http";
+import crypto from "node:crypto";
+
+const STATUS_TEXT = {
+  waiting: "Đang chờ quét mã QR bằng ứng dụng Zalo...",
+  scanned: "Đã quét. Hãy xác nhận trên điện thoại.",
+  done: "Đăng nhập xong. Có thể đóng trang này.",
+  declined: "Đã hủy. Có thể đóng trang này.",
+  exhausted: "Hết số lần thử. Hãy báo người vận hành.",
+};
+
+const esc = (s) =>
+  String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
+export function createQrPage({ tenant, token = crypto.randomBytes(16).toString("hex") }) {
+  let png = null;
+  let state = { status: "waiting", detail: "", attempt: 0 };
+  const tokenBuf = Buffer.from(token);
+
+  const statusLine = () => {
+    const base = STATUS_TEXT[state.status] ?? "";
+    return state.detail ? `${base} (${state.detail})` : base;
+  };
+
+  const html = () => `<!doctype html>
+<html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Đăng nhập Zalo</title></head>
+<body style="font-family:sans-serif;text-align:center">
+<h2>Đăng nhập Zalo: <span id="tenant">${esc(tenant)}</span></h2>
+<img id="qr" alt="Mã QR" width="256" height="256" src="/${esc(token)}/qr.png?n=${state.attempt}">
+<p id="status">${esc(statusLine())}</p>
+<script>
+const TEXT = ${JSON.stringify(STATUS_TEXT).replace(/</g, "\u003c")};
+let last = ${state.attempt};
+setInterval(async () => {
+  try {
+    const s = await (await fetch(${JSON.stringify("/" + token + "/state").replace(/</g, "\u003c")}, { cache: "no-store" })).json();
+    if (s.attempt !== last) { last = s.attempt; document.getElementById("qr").src = ${JSON.stringify("/" + token + "/qr.png?n=").replace(/</g, "\u003c")} + s.attempt; }
+    document.getElementById("status").textContent = (TEXT[s.status] || "") + (s.detail ? " (" + s.detail + ")" : "");
+  } catch {}
+}, 2000);
+</script></body></html>`;
+
+  const server = http.createServer((req, res) => {
+    const send = (code, type, body = "") => {
+      res.writeHead(code, { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", ...(body.length ? { "Content-Type": type } : {}) });
+      res.end(body);
+    };
+    const notFound = () => send(404);
+    if (req.method !== "GET") return notFound();
+    const [, first = "", rest = ""] = /^\/([^/]*)(\/.*)?$/.exec(req.url.split("?")[0]) ?? [];
+    const firstBuf = Buffer.from(first);
+    if (firstBuf.length !== tokenBuf.length || !crypto.timingSafeEqual(firstBuf, tokenBuf)) return notFound();
+    if (rest === "") return send(200, "text/html; charset=utf-8", html());
+    if (rest === "/qr.png") return png ? send(200, "image/png", png) : notFound();
+    if (rest === "/state") return send(200, "application/json", JSON.stringify(state));
+    notFound();
+  });
+
+  return {
+    server,
+    token,
+    setQr(buf, attempt) { png = buf; state = { ...state, attempt }; },
+    setStatus(status, detail = "") { state = { ...state, status, detail }; },
+  };
+}
