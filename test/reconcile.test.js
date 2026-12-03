@@ -114,7 +114,7 @@ test("chưa có mốc: lùi tới trần 7 ngày rồi dừng", async () => {
   assert.equal(api.calls.length, 4);
 });
 
-test("dừng khi hasMore = 0, khi trang rỗng, khi lastMsgId không đổi, khi lỗi mã -69", async () => {
+test("dừng sạch khi hasMore = 0, khi trang rỗng có isFiltered, khi lỗi mã -69", async () => {
   const page = (ids, hasMore, lastMsgId) => ({
     groupMsgs: ids.map((id) => msg(id, NOW - 1000)), lastMsgId, hasMore, isOld: 0, isFiltered: 0,
   });
@@ -123,21 +123,48 @@ test("dừng khi hasMore = 0, khi trang rỗng, khi lastMsgId không đổi, khi
   await run(api);
   assert.equal(api.calls.length, 1, "hasMore = 0");
 
-  api = scripted({ groupMsgs: [], lastMsgId: undefined, hasMore: 1, isOld: 0, isFiltered: 0 });
-  await run(api);
-  assert.equal(api.calls.length, 1, "trang rỗng");
-
-  api = scripted(page(["b"], 1, "b"), page(["b"], 1, "b"), page(["c"], 1, "c"));
-  await run(api);
-  assert.equal(api.calls.length, 2, "lastMsgId không đổi");
+  api = scripted({ groupMsgs: [], lastMsgId: undefined, hasMore: 1, isOld: 0, isFiltered: 1 });
+  let r = await run(api);
+  assert.equal(api.calls.length, 1, "trang rỗng isFiltered");
+  assert.deepEqual(r.failedGroups, []);
+  assert.equal(s.verifiedTs("g1"), NOW - DEAF);
 
   const err = Object.assign(new Error("hết"), { code: -69 });
   api = scripted(page(["d"], 1, "d"), err, page(["e"], 1, "e"));
   s.setVerifiedTs("g1", 1); // mốc mẫu: chỉ đổi nếu đường -69 gọi setVerifiedTs
-  const r = await run(api);
+  r = await run(api);
   assert.equal(api.calls.length, 2, "lỗi -69");
   assert.deepEqual(r.failedGroups, []);
   assert.equal(s.verifiedTs("g1"), NOW - DEAF, "-69 vẫn là kết thúc bình thường");
+});
+
+test("trang rỗng, hasMore, không isFiltered, con trỏ mới: không dừng, đi tiếp bằng lastMsgId của trang", async () => {
+  const api = scripted(
+    { groupMsgs: [], lastMsgId: "x", hasMore: 1, isOld: 1, isFiltered: 0 },
+    { groupMsgs: [msg("a", NOW - 1000)], lastMsgId: "a", hasMore: 0, isOld: 0, isFiltered: 0 },
+  );
+  const r = await run(api);
+  assert.deepEqual(api.calls, [{ lastMsgId: undefined, isOld: false }, { lastMsgId: "x", isOld: 1 }]);
+  assert.equal(r.inserted, 1);
+  assert.deepEqual(r.failedGroups, []);
+});
+
+test("con trỏ lặp (không đổi hoặc vòng A → B → A): group lỗi 'cursor lặp', mốc giữ nguyên, kết thúc được", async () => {
+  const page = (id) => ({ groupMsgs: [msg(id, NOW - 1000)], lastMsgId: id, hasMore: 1, isOld: 0, isFiltered: 0 });
+  s.setVerifiedTs("g1", 12345);
+  let api = scripted(page("b"), page("b"), page("c"));
+  let r = await run(api);
+  assert.equal(api.calls.length, 2, "con trỏ không đổi");
+  assert.equal(r.failedGroups.length, 1);
+  assert.match(r.failedGroups[0].error, /cursor lặp/);
+  assert.equal(s.verifiedTs("g1"), 12345);
+
+  api = scripted(page("A"), page("B"), page("A"), page("B"), page("A"));
+  r = await run(api);
+  assert.equal(api.calls.length, 3, "vòng A → B → A");
+  assert.match(r.failedGroups[0].error, /cursor lặp/);
+  assert.deepEqual(r.truncatedGroups, []);
+  assert.equal(s.verifiedTs("g1"), 12345);
 });
 
 test("group xong không lỗi: mốc mới = thời điểm bắt đầu lần chạy − deafAfterMs", async () => {
@@ -150,7 +177,7 @@ test("group lỗi giữa chừng: mốc giữ nguyên", async () => {
   const page = { groupMsgs: [msg("a", NOW - 1000)], lastMsgId: "a", hasMore: 1, isOld: 0, isFiltered: 0 };
   const r = await run(scripted(page, new Error("mạng đứt")));
   assert.equal(s.verifiedTs("g1"), 12345);
-  assert.deepEqual(r.failedGroups, ["g1"]);
+  assert.deepEqual(r.failedGroups, [{ groupId: "g1", error: "Error: mạng đứt" }]);
 });
 
 test("tin thu hồi: tin gốc được đánh dấu undone dù gốc nằm cùng trang hay trang sau", async () => {
@@ -182,7 +209,7 @@ test("group lỗi giữa chừng vẫn áp các thu hồi đã gom", async () =>
   const page = { groupMsgs: [msg("u1", NOW - 1000, { msgType: "chat.undo", content: { globalMsgId: "m1" } })],
     lastMsgId: "u1", hasMore: 1, isOld: 0, isFiltered: 0 };
   const r = await run(scripted(page, new Error("mạng đứt")), { store });
-  assert.deepEqual(r.failedGroups, ["g1"]);
+  assert.deepEqual(r.failedGroups, [{ groupId: "g1", error: "Error: mạng đứt" }]);
   assert.deepEqual(marks, [["g1", "m1"]]);
 });
 
@@ -223,18 +250,43 @@ test("tin không có ts: vẫn được lưu nhưng không tính vào oldest và
   assert.equal(api.calls.length, 2); // oldest không bị coi là 0 nên không dừng sớm
 });
 
-test("một tin hỏng không làm mất các tin khác trong trang", async () => {
+test("một tin hỏng không làm mất các tin khác, nhưng group lỗi và mốc không tiến", async () => {
+  s.setVerifiedTs("g1", 12345);
   const bad = (m) => { if (m.data.msgId === "m2") throw new Error("hỏng"); return toRow(m); };
   const r = await run(fakeApi({ g1: cloud(3, at) }), { toRow: bad });
   assert.equal(r.inserted, 2);
-  assert.deepEqual(r.failedGroups, []);
+  assert.deepEqual(r.failedGroups, [{ groupId: "g1", error: "Error: lỗi xử lý tin: Error: hỏng" }]);
+  assert.equal(s.verifiedTs("g1"), 12345);
+  assert.deepEqual(r.truncatedGroups, []);
+});
+
+test("save hoặc markUndone ném lỗi: các tin/thu hồi còn lại vẫn xử lý, group lỗi, group khác không ảnh hưởng", async () => {
+  const recall = (id, target, g) => msg(id, NOW - 500, { g, msgType: "chat.undo", content: { globalMsgId: target } });
+  const marks = [];
+  const store = {
+    ...s,
+    save: (row, src) => { if (row.group_id === "g1" && row.msg_id === "m2") throw new Error("đĩa đầy"); return s.save(row, src); },
+    markUndone: (g, id) => { marks.push(id); if (id === "m1") throw new Error("khóa"); s.markUndone(g, id); },
+  };
+  const api = fakeApi({
+    g1: [...cloud(3, at, "g1"), recall("u1", "m1", "g1"), recall("u2", "m3", "g1")],
+    g2: cloud(2, at, "g2"),
+  });
+  const r = await run(api, { store });
+  assert.equal(s.count("g1"), 2); // m1, m3 lưu; m2 hỏng
+  assert.deepEqual(marks.sort(), ["m1", "m3"]); // thu hồi thứ hai vẫn được áp sau khi thứ nhất lỗi
+  assert.equal(r.failedGroups.length, 1);
+  assert.equal(r.failedGroups[0].groupId, "g1");
+  assert.match(r.failedGroups[0].error, /^Error: lỗi xử lý tin: Error: /);
+  assert.equal(s.verifiedTs("g1"), null);
+  assert.equal(s.verifiedTs("g2"), NOW - DEAF);
 });
 
 test("một group ném lỗi: các group khác vẫn chạy, group lỗi nằm trong failedGroups", async () => {
   const api = fakeApi({ g1: cloud(3, at, "g1"), g2: cloud(3, at, "g2"), g3: cloud(3, at, "g3") }, { failGroup: "g2" });
   const r = await run(api);
   assert.equal(r.inserted, 6);
-  assert.deepEqual(r.failedGroups, ["g2"]);
+  assert.deepEqual(r.failedGroups, [{ groupId: "g2", error: "Error: boom" }]);
   assert.equal(s.verifiedTs("g1"), NOW - DEAF);
   assert.equal(s.verifiedTs("g2"), null);
   assert.equal(s.verifiedTs("g3"), NOW - DEAF);
