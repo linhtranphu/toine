@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { parseEnv } from "node:util";
 
-const REQUIRED = ["TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "HEALTHCHECK_URL"];
+const REQUIRED = ["HEALTHCHECK_URL"];
 
 export function loadConfig(tenantName, dataDir = process.env.DATA_DIR ?? "tenants") {
   if (typeof tenantName !== "string" || !/^[a-z0-9_-]+$/i.test(tenantName))
@@ -13,8 +13,8 @@ export function loadConfig(tenantName, dataDir = process.env.DATA_DIR ?? "tenant
   const env = parseEnv(fs.readFileSync(envPath, "utf8"));
   for (const key of REQUIRED)
     if (!env[key]?.trim()) throw new Error(`thiếu biến bắt buộc ${key} trong ${envPath}`);
-  const telegramChatIds = env.TELEGRAM_CHAT_ID.split(",").map((s) => s.trim()).filter(Boolean);
-  if (!telegramChatIds.length) throw new Error(`thiếu biến bắt buộc TELEGRAM_CHAT_ID trong ${envPath}`);
+  const healthcheckUrl = env.HEALTHCHECK_URL.trim();
+  if (!healthcheckUrl.startsWith("https://")) throw new Error(`HEALTHCHECK_URL phải là URL https (trong ${envPath})`);
   return {
     name: tenantName,
     dir,
@@ -22,8 +22,6 @@ export function loadConfig(tenantName, dataDir = process.env.DATA_DIR ?? "tenant
     credentialsPath: path.join(dir, "credentials.json"),
     qrPath: path.join(dir, "qr.png"),
     backupDir: path.join(dir, "backups"),
-    telegramToken: env.TELEGRAM_BOT_TOKEN.trim(),
-    telegramChatIds,
-    healthcheckUrl: env.HEALTHCHECK_URL.trim(),
+    healthcheckUrl,
   };
 }

@@ -6,7 +6,7 @@ import path from "node:path";
 import { loadConfig } from "../src/config.js";
 
 let tmp;
-const FULL = { TELEGRAM_BOT_TOKEN: "t", TELEGRAM_CHAT_ID: "1, 2", HEALTHCHECK_URL: "https://hc/x" };
+const FULL = { HEALTHCHECK_URL: "https://hc.example/ping/UUID" };
 
 function makeTenant(name, vars) {
   fs.mkdirSync(path.join(tmp, name), { recursive: true });
@@ -16,23 +16,16 @@ function makeTenant(name, vars) {
   );
   return name;
 }
-function tenantMissing(key) {
-  const vars = { ...FULL };
-  delete vars[key];
-  // neutral name: the error embeds the path, so it must not contain the variable name
-  return makeTenant(`t${Object.keys(FULL).indexOf(key)}`, vars);
-}
 
 before(() => { tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cfg-")); });
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
-test("đọc cấu hình hợp lệ", () => {
+test("đọc cấu hình hợp lệ: chỉ cần HEALTHCHECK_URL", () => {
   makeTenant("acme", FULL);
   const c = loadConfig("acme", tmp);
+  assert.deepEqual(Object.keys(c).sort(), ["backupDir", "credentialsPath", "dbPath", "dir", "healthcheckUrl", "name", "qrPath"]);
   assert.equal(c.name, "acme");
-  assert.deepEqual(c.telegramChatIds, ["1", "2"]);
-  assert.equal(c.telegramToken, "t");
-  assert.equal(c.healthcheckUrl, "https://hc/x");
+  assert.equal(c.healthcheckUrl, "https://hc.example/ping/UUID");
   assert.equal(c.dbPath, path.join(tmp, "acme", "messages.sqlite"));
   assert.equal(c.credentialsPath, path.join(tmp, "acme", "credentials.json"));
   assert.equal(c.qrPath, path.join(tmp, "acme", "qr.png"));
@@ -43,14 +36,14 @@ test("từ chối tên không hợp lệ", () => {
     assert.throws(() => loadConfig(bad, tmp), /tên đối tác/);
 });
 test("thư mục không tồn tại", () => assert.throws(() => loadConfig("nope", tmp), /không tìm thấy/));
-test("thiếu từng biến bắt buộc thì nêu đúng tên biến", () => {
-  for (const key of ["TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "HEALTHCHECK_URL"])
-    assert.throws(() => loadConfig(tenantMissing(key), tmp), new RegExp(`thiếu biến bắt buộc ${key}\\b`));
+test("thiếu HEALTHCHECK_URL hoặc để trống → nêu đúng tên biến", () => {
+  // neutral names: the error embeds the path, so it must not contain the variable name
+  for (const [i, vars] of [{}, { HEALTHCHECK_URL: "" }, { HEALTHCHECK_URL: " " }].entries())
+    assert.throws(() => loadConfig(makeTenant(`m${i}`, vars), tmp), /thiếu biến bắt buộc HEALTHCHECK_URL\b/);
 });
-test("danh sách chat rỗng sau khi tách thì báo thiếu TELEGRAM_CHAT_ID", () => {
-  for (const [i, v] of [",", " , ", "", "\" \""].entries())
-    assert.throws(
-      () => loadConfig(makeTenant(`e${i}`, { ...FULL, TELEGRAM_CHAT_ID: v }), tmp),
-      /thiếu biến bắt buộc TELEGRAM_CHAT_ID\b/,
-    );
+test("HEALTHCHECK_URL không phải https → lỗi, thông điệp không chứa giá trị", () => {
+  for (const [i, v] of ["http://x", "abc"].entries()) {
+    const name = makeTenant(`h${i}`, { HEALTHCHECK_URL: v });
+    assert.throws(() => loadConfig(name, tmp), (e) => /HEALTHCHECK_URL phải là URL https/.test(e.message) && !e.message.includes(v));
+  }
 });
