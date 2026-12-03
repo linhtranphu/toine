@@ -36,8 +36,9 @@ export function saveCredentials(path, { cookie, imei, userAgent }) {
 
 const NET_CODES = new Set(["ECONNRESET", "ENOTFOUND", "ETIMEDOUT", "EAI_AGAIN"]);
 
-// Only Zalo's own API error means the session is rejected; a network failure (even wrapped) is not.
+// zca-js names its error class "ZcaApiError", not "ZaloApiError".
+// shortcut: any ZcaApiError counts as a rejected session, including a transient HTTP failure at login ("Failed to fetch login info: ..."); refine once the real error of a revoked session has been observed.
 export function isAuthError(err) {
-  if (!(err instanceof Error) || err.name !== "ZaloApiError") return false;
+  if (!(err instanceof Error) || err.name !== "ZcaApiError") return false;
   return !NET_CODES.has(err.code) && !NET_CODES.has(err.cause?.code);
 }

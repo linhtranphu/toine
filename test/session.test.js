@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { ZaloApiError } from "zca-js";
 import { loadCredentials, saveCredentials, isAuthError } from "../src/session.js";
 
 const creds = { cookie: [{ key: "a", value: "b" }], imei: "imei-1", userAgent: "UA/1.0" };
@@ -41,14 +42,16 @@ test("ghi dở không phá file cũ", () => {
 
 test("isAuthError", () => {
   const named = (name, extra = {}) => Object.assign(new Error("x"), { name, ...extra });
-  assert.equal(isAuthError(named("ZaloApiError")), true);
+  assert.equal(isAuthError(new ZaloApiError("Đăng nhập thất bại")), true);
+  assert.equal(isAuthError(named("ZaloApiError")), false); // wrong name
+  assert.equal(isAuthError(named("ZaloApiLoginQRAborted")), false);
   assert.equal(isAuthError(new TypeError("fetch failed")), false);
   assert.equal(isAuthError(named("AbortError")), false);
   assert.equal(isAuthError(named("TimeoutError")), false);
   for (const code of ["ECONNRESET", "ENOTFOUND", "ETIMEDOUT", "EAI_AGAIN"]) {
     assert.equal(isAuthError(Object.assign(new Error("x"), { code })), false);
     assert.equal(isAuthError(new TypeError("fetch failed", { cause: { code } })), false);
-    assert.equal(isAuthError(named("ZaloApiError", { cause: { code } })), false);
+    assert.equal(isAuthError(Object.assign(new ZaloApiError("x"), { cause: { code } })), false);
   }
   assert.equal(isAuthError(null), false);
   assert.equal(isAuthError(undefined), false);
