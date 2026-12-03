@@ -102,3 +102,19 @@ test("backupIfDue: tạo khi chưa có, bỏ qua khi đã có, giữ 7 file mớ
     b.close();
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+test("toRow nhận diện thu hồi qua content.deleteMsg như zca-js, không cần msgType", () => {
+  assert.deepEqual(
+    toRow(msg("103", { content: { deleteMsg: 1, globalMsgId: 100 } })), { undoOf: "100", group_id: "g1" });
+});
+test("toRow giống thu hồi nhưng thiếu globalMsgId thì lưu như tin thường", () => {
+  for (const m of [msg("104", { msgType: "chat.undo", content: {} }), msg("105", { content: { deleteMsg: 1 } })]) {
+    const r = toRow(m);
+    assert.equal(r.undoOf, undefined);
+    assert.ok(r.msg_id);
+  }
+});
+test("toRow: ts rỗng, bằng 0, âm hoặc không phải số thì null", () => {
+  for (const ts of [null, "", "  ", "abc", 0, "0", -5, true, false])
+    assert.equal(toRow(msg("6", { ts })).ts, null, `ts = ${JSON.stringify(ts)}`);
+  assert.equal(toRow(msg("6", { ts: "1764750000000" })).ts, 1764750000000);
+});

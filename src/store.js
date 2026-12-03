@@ -2,20 +2,27 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
+// Booleans, blanks, zero and negatives would all turn into a bogus timestamp: null instead.
+const positiveNumber = (v) => {
+  const n = typeof v === "number" || typeof v === "string" ? Number(v) : NaN;
+  return Number.isFinite(n) && n > 0 ? n : null;
+};
+
 // Pure: no I/O. Returns a row, { undoOf, group_id } for recalls, or null when unusable.
 export function toRow(message) {
   const data = message?.data;
   const group = message?.threadId;
   if (!data?.msgId || !group) return null;
-  if (data.msgType === "chat.undo" && data.content?.globalMsgId) {
-    return { undoOf: String(data.content.globalMsgId), group_id: group };
-  }
+  // zca-js marks a recall by content.deleteMsg; msgType "chat.undo" is kept as a second signal
+  const c = data.content;
+  const looksRecalled = (c !== null && typeof c === "object" && Object.hasOwn(c, "deleteMsg")) || data.msgType === "chat.undo";
+  if (looksRecalled && c?.globalMsgId) return { undoOf: String(c.globalMsgId), group_id: group };
   return {
     group_id: group,
     msg_id: String(data.msgId),
     sender_id: data.uidFrom ?? null,
     sender_name: data.dName ?? null,
-    ts: data.ts == null || Number.isNaN(Number(data.ts)) ? null : Number(data.ts),
+    ts: positiveNumber(data.ts),
     type: data.msgType ?? null,
     text: typeof data.content === "string" ? data.content : null,
     raw: JSON.stringify(message),
@@ -26,6 +33,7 @@ export function openStore(dbPath) {
   const db = new DatabaseSync(dbPath);
   db.exec(`
     PRAGMA journal_mode = WAL;
+    PRAGMA busy_timeout = 5000;
     CREATE TABLE IF NOT EXISTS messages (
       group_id TEXT, msg_id TEXT, sender_id TEXT, sender_name TEXT, ts INTEGER, type TEXT, text TEXT,
       raw TEXT NOT NULL, undone INTEGER NOT NULL DEFAULT 0, source TEXT NOT NULL,
