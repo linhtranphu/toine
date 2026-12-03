@@ -1,12 +1,12 @@
 process.umask(0o077);
 
 import fs from "node:fs";
-import readline from "node:readline/promises";
 import { Zalo, LoginQRCallbackEventType as E } from "zca-js";
 import { loadConfig } from "./config.js";
 import { saveCredentials } from "./session.js";
 import { describeError } from "./describe-error.js";
 import { createQrPage } from "./qr-page.js";
+import { askYesNo, sanitizeName } from "./prompt.js";
 
 const MAX_ATTEMPTS = 10;
 
@@ -24,15 +24,10 @@ const { port } = page.server.address();
 console.log(`Mở trang QR: http://127.0.0.1:${port}/${page.token}`);
 console.log("Đưa cổng này ra HTTPS để đối tác mở được (xem README), rồi gửi đường dẫn kèm mã ngẫu nhiên cho họ.");
 
-async function confirm(name) {
-  if (!process.stdin.isTTY) return false; // no terminal to ask → never save
-  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-  try {
-    return (await rl.question(`Tài khoản vừa đăng nhập: ${name}. Lưu phiên? (y/n) `)).trim().toLowerCase() === "y";
-  } finally {
-    rl.close();
-  }
-}
+const confirm = (name) =>
+  process.stdin.isTTY // no terminal to ask → never save
+    ? askYesNo(`Tài khoản vừa đăng nhập: ${name}. Lưu phiên? (y/n) `, { input: process.stdin, output: process.stdout, timeoutMs: 5 * 60 * 1000 })
+    : false;
 
 async function cleanupAndExit(code) {
   await new Promise((r) => setTimeout(r, 3000)); // let the page show the final status
@@ -52,7 +47,8 @@ const retryOrStop = (event) => {
 };
 
 try {
-  await new Zalo({ checkUpdate: false }).loginQR({ qrPath: config.qrPath }, (event) => {
+  await new Zalo({ checkUpdate: false, logging: false }) // zca-js's logger prints raw errors that can hold the cookie
+    .loginQR({ qrPath: config.qrPath }, (event) => {
     switch (event.type) {
       case E.QRCodeGenerated:
         attempts++;
@@ -60,7 +56,7 @@ try {
         page.setStatus("waiting");
         break;
       case E.QRCodeScanned:
-        displayName = event.data.display_name;
+        displayName = sanitizeName(event.data.display_name);
         page.setStatus("scanned", displayName);
         break;
       case E.QRCodeExpired:
@@ -72,6 +68,7 @@ try {
         break;
     }
   });
+  if (info) page.setStatus("confirming", displayName);
   if (info && (await confirm(displayName))) {
     saveCredentials(config.credentialsPath, info);
     saved = true;

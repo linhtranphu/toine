@@ -7,7 +7,10 @@ const STATUS_TEXT = {
   done: "Đăng nhập xong. Có thể đóng trang này.",
   declined: "Đã hủy. Có thể đóng trang này.",
   exhausted: "Hết số lần thử. Hãy báo người vận hành.",
+  confirming: "Đã xác nhận trên điện thoại. Đang chờ bên cung cấp dịch vụ xác nhận...",
 };
+
+const CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self'; connect-src 'self'";
 
 const esc = (s) =>
   String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -30,12 +33,12 @@ export function createQrPage({ tenant, token = crypto.randomBytes(16).toString("
 <img id="qr" alt="Mã QR" width="256" height="256" src="/${esc(token)}/qr.png?n=${state.attempt}">
 <p id="status">${esc(statusLine())}</p>
 <script>
-const TEXT = ${JSON.stringify(STATUS_TEXT).replace(/</g, "\u003c")};
+const TEXT = ${JSON.stringify(STATUS_TEXT).replace(/</g, "\\u003c")};
 let last = ${state.attempt};
 setInterval(async () => {
   try {
-    const s = await (await fetch(${JSON.stringify("/" + token + "/state").replace(/</g, "\u003c")}, { cache: "no-store" })).json();
-    if (s.attempt !== last) { last = s.attempt; document.getElementById("qr").src = ${JSON.stringify("/" + token + "/qr.png?n=").replace(/</g, "\u003c")} + s.attempt; }
+    const s = await (await fetch(${JSON.stringify("/" + token + "/state").replace(/</g, "\\u003c")}, { cache: "no-store" })).json();
+    if (s.attempt !== last) { last = s.attempt; document.getElementById("qr").src = ${JSON.stringify("/" + token + "/qr.png?n=").replace(/</g, "\\u003c")} + s.attempt; }
     document.getElementById("status").textContent = (TEXT[s.status] || "") + (s.detail ? " (" + s.detail + ")" : "");
   } catch {}
 }, 2000);
@@ -43,13 +46,15 @@ setInterval(async () => {
 
   const server = http.createServer((req, res) => {
     const send = (code, type, body = "") => {
-      res.writeHead(code, { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", ...(body.length ? { "Content-Type": type } : {}) });
+      res.writeHead(code, { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Content-Security-Policy": CSP, ...(body.length ? { "Content-Type": type } : {}) });
       res.end(body);
     };
     const notFound = () => send(404);
     if (req.method !== "GET") return notFound();
     const [, first = "", rest = ""] = /^\/([^/]*)(\/.*)?$/.exec(req.url.split("?")[0]) ?? [];
-    const firstBuf = Buffer.from(first);
+    let decoded = first;
+    try { decoded = decodeURIComponent(first); } catch {}
+    const firstBuf = Buffer.from(decoded);
     if (firstBuf.length !== tokenBuf.length || !crypto.timingSafeEqual(firstBuf, tokenBuf)) return notFound();
     if (rest === "") return send(200, "text/html; charset=utf-8", html());
     if (rest === "/qr.png") return png ? send(200, "image/png", png) : notFound();

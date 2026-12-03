@@ -77,3 +77,43 @@ test("không phản hồi nào chứa chữ cookie", async () => {
     assert.ok(!/cookie/i.test(text + JSON.stringify([...res.headers])), p);
   }
 });
+
+test("token cùng độ dài nhưng sai → 404", async () => {
+  const res = await fetch(`${base}/tok124`);
+  assert.equal(res.status, 404);
+  assert.equal(await res.text(), "");
+});
+
+test("mọi phản hồi có CSP và Referrer-Policy", async () => {
+  page.setQr(Buffer.from("x"), 1);
+  for (const p of ["/tok123", "/tok123/state", "/tok123/qr.png", "/nope"]) {
+    const res = await fetch(base + p);
+    assert.equal(res.headers.get("content-security-policy"),
+      "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self'; connect-src 'self'", p);
+    assert.equal(res.headers.get("referrer-policy"), "no-referrer", p);
+    await res.arrayBuffer();
+  }
+});
+
+test("token chứa </script> không thể đóng khối script", async () => {
+  const evil = createQrPage({ tenant: "t", token: "a</script><b>" });
+  await new Promise((r) => evil.server.listen(0, "127.0.0.1", r));
+  try {
+    const url = `http://127.0.0.1:${evil.server.address().port}/${encodeURIComponent(evil.token)}`;
+    const html = await (await fetch(url)).text();
+    assert.equal(html.match(/<\/script>/g).length, 1);
+    assert.ok(html.includes("\u003c/script>"));
+  } finally {
+    evil.server.closeAllConnections();
+    await new Promise((r) => evil.server.close(r));
+  }
+});
+
+test("trạng thái confirming có trong state và trang", async () => {
+  page.setStatus("confirming", "Lan");
+  const s = await (await fetch(`${base}/tok123/state`)).json();
+  assert.equal(s.status, "confirming");
+  const html = await (await fetch(`${base}/tok123`)).text();
+  assert.match(html, /confirming/);
+  assert.match(html, /chờ bên cung cấp/);
+});
