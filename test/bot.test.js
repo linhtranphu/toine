@@ -1,0 +1,389 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import { openStore } from "../src/store.js";
+import { startBot } from "../src/bot.js";
+
+const MIN = 60_000;
+const NOW = new Date(2026, 11, 3, 9, 0, 0).getTime(); // local time: backup file is named by the local date
+const OK = { inserted: 0, deaf: false, failedGroups: [], truncatedGroups: [] };
+const COOKIES = [{ key: "zpw_sek", value: "v", domain: "zalo.me" }];
+
+// promise continuations run on the microtask queue; setImmediate is not mocked
+const flush = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); };
+
+const groupMsg = (id, { g = "g1", content = "tin", msgType = "webchat" } = {}) => ({
+  type: 1, threadId: g, isSelf: false,
+  data: { msgId: id, uidFrom: "u1", dName: "An", ts: String(NOW - 1000), msgType, content },
+});
+
+// reconcile: a function, or omitted for one that records `live` and succeeds at once
+function setup(t, { reconcile, saveCredentials, backupIfDue, notifyHangs = false } = {}) {
+  t.mock.timers.enable({ apis: ["setInterval", "setTimeout", "Date"], now: NOW });
+  t.mock.method(console, "log", () => {});
+  t.mock.method(console, "error", () => {});
+
+  const listener = new EventEmitter();
+  listener.start = t.mock.fn();
+  listener.stop = t.mock.fn();
+  const api = {
+    listener,
+    getOwnId: () => "me",
+    getCookie: () => ({ toJSON: () => ({ version: "tough-cookie@5", cookies: COOKIES }) }),
+    getContext: () => ({ secretKey: "bí mật", settings: { features: { socket: { ping_interval: 30000 } } } }),
+    getAllGroups: async () => ({ gridVerMap: {} }),
+    getCloudMessage: async () => ({ groupMsgs: [], hasMore: 0 }),
+  };
+  const store = openStore(":memory:");
+  const failures = [];
+  const oks = [];
+  const notify = (text) => { failures.push(text); return notifyHangs ? new Promise(() => {}) : Promise.resolve(); };
+  notify.ok = (text = "") => { oks.push(text); return Promise.resolve(); };
+  const exits = [];
+  const runs = [];
+  const saves = [];
+  const backups = [];
+  const bot = startBot({
+    api, store, notify,
+    config: { credentialsPath: "/d/credentials.json", backupDir: "/d/backups", healthcheckUrl: "https://hc/secret" },
+    creds: { cookie: [], imei: "imei-1", userAgent: "ua-1" },
+    exit: (code) => exits.push(code),
+    deps: {
+      reconcile: reconcile ?? (async ({ live }) => { runs.push(live); return OK; }),
+      saveCredentials: saveCredentials ?? ((p, c) => saves.push([p, c])),
+      backupIfDue: backupIfDue ?? ((...a) => backups.push(a)),
+    },
+  });
+  t.after(() => bot.stop());
+  const heartbeats = () => oks.filter((x) => x === "").length;
+  return { bot, api, listener, store, failures, oks, exits, runs, saves, backups, heartbeats };
+}
+
+// a reconcile whose runs the test settles one by one
+function controlled() {
+  const pending = [];
+  const fn = ({ live }) => new Promise((resolve, reject) => pending.push({ live, resolve, reject }));
+  return { fn, pending };
+}
+
+// ---------- Sự kiện ----------
+
+test("tin nhóm được lưu với source live; tin không phải nhóm bị bỏ qua", (t) => {
+  const b = setup(t);
+  t.mock.method(b.store, "save");
+  b.listener.emit("message", groupMsg("m1"));
+  b.listener.emit("message", { ...groupMsg("m2"), type: 0 });
+  assert.equal(b.store.count(), 1);
+  assert.equal(b.store.save.mock.calls[0].arguments[1], "live");
+  assert.equal(b.store.save.mock.callCount(), 1);
+});
+
+test("tin dạng thu hồi đánh dấu tin gốc đã thu hồi", (t) => {
+  const b = setup(t);
+  t.mock.method(b.store, "markUndone");
+  b.listener.emit("message", groupMsg("m1"));
+  b.listener.emit("message", groupMsg("m9", { msgType: "chat.undo", content: { deleteMsg: 1, globalMsgId: 111 } }));
+  assert.deepEqual(b.store.markUndone.mock.calls.map((c) => c.arguments), [["g1", "111"]]);
+  assert.equal(b.store.count(), 1);
+});
+
+test("sự kiện undo của nhóm đánh dấu tin gốc; undo không phải nhóm thì không làm gì", (t) => {
+  const b = setup(t);
+  t.mock.method(b.store, "markUndone");
+  b.listener.emit("undo", { isGroup: true, threadId: "g1", data: { content: { globalMsgId: 123 } } });
+  b.listener.emit("undo", { isGroup: false, threadId: "u1", data: { content: { globalMsgId: 456 } } });
+  assert.deepEqual(b.store.markUndone.mock.calls.map((c) => c.arguments), [["g1", "123"]]);
+});
+
+test("handler ném lỗi → notify 'lỗi xử lý sự kiện', tin sau vẫn được lưu", (t) => {
+  const b = setup(t);
+  t.mock.method(b.store, "save", () => { throw new Error("hỏng"); }, { times: 1 });
+  b.listener.emit("message", groupMsg("m1"));
+  b.listener.emit("message", groupMsg("m2"));
+  assert.equal(b.failures.length, 1);
+  assert.match(b.failures[0], /lỗi xử lý sự kiện: Error: hỏng/);
+  assert.equal(b.store.count(), 1);
+});
+
+test("group_event: bot bị đưa ra → notify; thành viên khác → không", (t) => {
+  const b = setup(t);
+  b.listener.emit("group_event", { type: "remove_member", threadId: "g7", isSelf: false, data: { updateMembers: [{ id: "u2" }] } });
+  b.listener.emit("group_event", { type: "join", threadId: "g7", isSelf: true, data: { updateMembers: [{ id: "me" }] } });
+  assert.deepEqual(b.failures, []);
+  b.listener.emit("group_event", { type: "remove_member", threadId: "g7", isSelf: false, data: { updateMembers: [{ id: "me" }] } });
+  b.listener.emit("group_event", { type: "leave", threadId: "g8", isSelf: true, data: { updateMembers: [] } });
+  assert.equal(b.failures.length, 2);
+  assert.match(b.failures[0], /đã bị đưa ra khỏi group g7/);
+  assert.match(b.failures[1], /đã bị đưa ra khỏi group g8/);
+});
+
+test("disconnected rồi im 2 phút → đúng một notify 'mất kết nối quá 2 phút'", (t) => {
+  const b = setup(t);
+  b.listener.emit("disconnected", 1006, "");
+  b.listener.emit("disconnected", 1006, "");
+  t.mock.timers.tick(2 * MIN);
+  b.listener.emit("disconnected", 1006, "");
+  t.mock.timers.tick(10 * MIN);
+  assert.equal(b.failures.length, 1);
+  assert.match(b.failures[0], /mất kết nối quá 2 phút \(mã 1006\)/);
+});
+
+test("disconnected rồi connected trong 2 phút → không notify gì", async (t) => {
+  const b = setup(t);
+  b.listener.emit("disconnected", 1006, "");
+  t.mock.timers.tick(MIN);
+  b.listener.emit("connected");
+  t.mock.timers.tick(5 * MIN);
+  await flush();
+  assert.deepEqual(b.failures, []);
+  assert.ok(!b.oks.includes("đã kết nối lại"));
+});
+
+test("sau khi đã báo rớt, connected → notify.ok('đã kết nối lại')", (t) => {
+  const b = setup(t);
+  b.listener.emit("disconnected", 1006, "");
+  t.mock.timers.tick(2 * MIN);
+  b.listener.emit("connected");
+  assert.deepEqual(b.oks, ["đã kết nối lại"]);
+});
+
+test("closed 3000 → notify 'đang được mở ở nơi khác' rồi exit(1)", async (t) => {
+  const b = setup(t);
+  b.listener.emit("closed", 3000, "");
+  await flush();
+  assert.match(b.failures[0], /đang được mở ở nơi khác/);
+  assert.deepEqual(b.exits, [1]);
+});
+
+test("closed mã khác → notify 'kết nối đóng hẳn' rồi exit(1)", async (t) => {
+  const b = setup(t);
+  b.listener.emit("closed", 1006, "");
+  await flush();
+  assert.match(b.failures[0], /kết nối đóng hẳn \(mã 1006\)/);
+  assert.deepEqual(b.exits, [1]);
+});
+
+test("listener.start gọi một lần với retryOnClose; bot không gọi listener.stop", async (t) => {
+  const b = setup(t);
+  assert.equal(b.listener.start.mock.callCount(), 1);
+  assert.deepEqual(b.listener.start.mock.calls[0].arguments, [{ retryOnClose: true }]);
+  b.listener.emit("connected");
+  b.listener.emit("disconnected", 1006, "");
+  b.listener.emit("closed", 1006, "");
+  await flush();
+  b.bot.stop();
+  assert.equal(b.listener.stop.mock.callCount(), 0);
+});
+
+test("log cấu hình socket chỉ in phần socket", (t) => {
+  const b = setup(t);
+  const logged = console.log.mock.calls.map((c) => c.arguments.join(" ")).join("\n");
+  assert.match(logged, /ping_interval/);
+  assert.doesNotMatch(logged, /bí mật|hc\/secret/);
+  void b;
+});
+
+// ---------- Lịch đối soát ----------
+
+test("connected kích hoạt đối soát; mỗi 15 phút thêm một lần", async (t) => {
+  const b = setup(t);
+  assert.equal(b.runs.length, 0);
+  b.listener.emit("connected");
+  await flush();
+  assert.equal(b.runs.length, 1);
+  t.mock.timers.tick(15 * MIN);
+  await flush();
+  assert.equal(b.runs.length, 2);
+});
+
+test("trigger đến khi đang chạy → đúng một lần chạy lại sau khi xong", async (t) => {
+  const c = controlled();
+  const b = setup(t, { reconcile: c.fn });
+  b.listener.emit("connected");
+  b.listener.emit("connected");
+  b.listener.emit("connected");
+  assert.equal(c.pending.length, 1);
+  c.pending[0].resolve(OK);
+  await flush();
+  assert.equal(c.pending.length, 2);
+  c.pending[1].resolve(OK);
+  await flush();
+  assert.equal(c.pending.length, 2);
+});
+
+test("live: false sau connected/disconnected, true khi không rớt; lần lỗi làm lần sau live false", async (t) => {
+  const results = [OK, OK, OK, { ...OK, failedGroups: [{ groupId: "g1", error: "x" }] }, OK, OK];
+  const lives = [];
+  const b = setup(t, { reconcile: async ({ live }) => { lives.push(live); return results[lives.length - 1]; } });
+  b.listener.emit("connected"); await flush();                 // 1: false
+  t.mock.timers.tick(15 * MIN); await flush();                // 2: true
+  b.listener.emit("disconnected", 1006, "");
+  t.mock.timers.tick(15 * MIN); await flush();                // 3: false (gap)
+  t.mock.timers.tick(15 * MIN); await flush();                // 4: true, fails
+  t.mock.timers.tick(15 * MIN); await flush();                // 5: false
+  t.mock.timers.tick(15 * MIN); await flush();                // 6: true
+  assert.deepEqual(lives, [false, true, false, true, false, true]);
+});
+
+test("deaf → notify 'kết nối điếc' rồi exit(1)", async (t) => {
+  const b = setup(t, { reconcile: async () => ({ ...OK, deaf: true, inserted: 4 }) });
+  b.listener.emit("connected");
+  await flush();
+  assert.match(b.failures[0], /kết nối điếc: bù được 4 tin/);
+  assert.deepEqual(b.exits, [1]);
+});
+
+test("truncatedGroups không rỗng → notify 'ngừng quá 7 ngày'", async (t) => {
+  const b = setup(t, { reconcile: async () => ({ ...OK, truncatedGroups: ["g1", "g2"] }) });
+  b.listener.emit("connected");
+  await flush();
+  assert.equal(b.failures.length, 1);
+  assert.match(b.failures[0], /ngừng quá 7 ngày: 2 group/);
+  assert.deepEqual(b.exits, []);
+});
+
+test("3 lần đối soát không thành công liên tiếp → đúng một notify, không exit", async (t) => {
+  const steps = [new Error("mạng"), { ...OK, failedGroups: [{ groupId: "g1", error: "e2" }] }, new Error("mạng"), new Error("mạng")];
+  let i = 0;
+  const b = setup(t, { reconcile: async () => { const s = steps[i++]; if (s instanceof Error) throw s; return s; } });
+  b.listener.emit("connected"); await flush();
+  for (let k = 0; k < 3; k++) { t.mock.timers.tick(15 * MIN); await flush(); }
+  assert.equal(i, 4);
+  const hits = b.failures.filter((x) => /đối soát thất bại 3 lần liên tiếp/.test(x));
+  assert.equal(hits.length, 1);
+  assert.match(hits[0], /Error: mạng/);
+  assert.deepEqual(b.exits, []);
+});
+
+test("một lần thành công ở giữa đặt lại bộ đếm", async (t) => {
+  const steps = [new Error("a"), new Error("b"), OK, new Error("c"), new Error("d")];
+  let i = 0;
+  const b = setup(t, { reconcile: async () => { const s = steps[i++]; if (s instanceof Error) throw s; return s; } });
+  b.listener.emit("connected"); await flush();
+  for (let k = 0; k < 4; k++) { t.mock.timers.tick(15 * MIN); await flush(); }
+  assert.equal(i, 5);
+  assert.deepEqual(b.failures, []);
+});
+
+test("đối soát không bao giờ xong → sau 10 phút notify 'đối soát treo' và exit(1)", async (t) => {
+  const b = setup(t, { reconcile: () => new Promise(() => {}) });
+  b.listener.emit("connected");
+  t.mock.timers.tick(10 * MIN - 1);
+  await flush();
+  assert.deepEqual(b.exits, []);
+  t.mock.timers.tick(1);
+  await flush();
+  assert.match(b.failures[0], /đối soát treo/);
+  assert.deepEqual(b.exits, [1]);
+});
+
+// ---------- Nhịp sống, cookie, sao lưu, dừng ----------
+
+test("không có nhịp sống trước lần đối soát thành công đầu tiên", async (t) => {
+  const c = controlled();
+  const b = setup(t, { reconcile: c.fn });
+  t.mock.timers.tick(5 * MIN);
+  b.listener.emit("connected");
+  t.mock.timers.tick(5 * MIN);
+  await flush();
+  assert.equal(b.heartbeats(), 0);
+  c.pending[0].resolve(OK);
+  await flush();
+  t.mock.timers.tick(5 * MIN);
+  assert.equal(b.heartbeats(), 1);
+});
+
+test("nhịp sống mỗi 5 phút khi đã kết nối và đối soát ổn; không có khi rớt", async (t) => {
+  const b = setup(t);
+  b.listener.emit("connected");
+  await flush();
+  t.mock.timers.tick(10 * MIN);
+  assert.equal(b.heartbeats(), 2);
+  b.listener.emit("disconnected", 1006, "");
+  t.mock.timers.tick(10 * MIN);
+  assert.equal(b.heartbeats(), 2);
+});
+
+test("không có nhịp sống sau một lần đối soát không thành công", async (t) => {
+  const b = setup(t, { reconcile: async () => ({ ...OK, failedGroups: [{ groupId: "g1", error: "x" }] }) });
+  b.listener.emit("connected");
+  await flush();
+  t.mock.timers.tick(5 * MIN);
+  assert.equal(b.heartbeats(), 0);
+});
+
+test("lưu cookie mỗi 30 phút với cookie đã chuyển đổi", (t) => {
+  const b = setup(t);
+  t.mock.timers.tick(30 * MIN - 1);
+  assert.equal(b.saves.length, 0);
+  t.mock.timers.tick(1);
+  assert.deepEqual(b.saves, [["/d/credentials.json", { cookie: COOKIES, imei: "imei-1", userAgent: "ua-1" }]]);
+});
+
+test("lưu cookie lỗi → notify 'không lưu được phiên', bot vẫn chạy", (t) => {
+  let tries = 0;
+  const b = setup(t, { saveCredentials: () => { tries++; throw new Error("sai dạng"); } });
+  t.mock.timers.tick(60 * MIN);
+  assert.equal(tries, 2);
+  assert.match(b.failures[0], /không lưu được phiên: Error: sai dạng/);
+  assert.deepEqual(b.exits, []);
+});
+
+test("kiểm tra sao lưu mỗi giờ; lỗi → notify, bot vẫn chạy", (t) => {
+  let tries = 0;
+  const b = setup(t, { backupIfDue: (store, dir, today) => { tries++; assert.equal(dir, "/d/backups"); assert.equal(today, "2026-12-03"); throw new Error("đầy đĩa"); } });
+  t.mock.timers.tick(60 * MIN - 1);
+  assert.equal(tries, 0);
+  t.mock.timers.tick(1);
+  assert.equal(tries, 1);
+  assert.match(b.failures[0], /đầy đĩa/);
+  t.mock.timers.tick(60 * MIN);
+  assert.equal(tries, 2);
+  assert.deepEqual(b.exits, []);
+});
+
+test("die gọi hai lần → exit một lần", async (t) => {
+  const b = setup(t);
+  b.bot.die(1, "một");
+  b.bot.die(2, "hai");
+  await flush();
+  assert.deepEqual(b.exits, [1]);
+  assert.deepEqual(b.failures, ["một"]);
+});
+
+test("die với notify không bao giờ xong → vẫn exit sau 10 giây", async (t) => {
+  const b = setup(t, { notifyHangs: true });
+  b.bot.die(1, "x");
+  await flush();
+  assert.deepEqual(b.exits, []);
+  t.mock.timers.tick(10_000);
+  await flush();
+  assert.deepEqual(b.exits, [1]);
+});
+
+test("die vẫn exit khi lưu cookie và đóng store đều lỗi", async (t) => {
+  const b = setup(t, { saveCredentials: () => { throw new Error("x"); } });
+  b.store.close();
+  b.bot.die(1, "x");
+  await flush();
+  assert.deepEqual(b.exits, [1]);
+});
+
+test("stop() → không còn hẹn giờ nào, handler không làm gì nữa", async (t) => {
+  const b = setup(t);
+  b.listener.emit("connected");
+  await flush();
+  b.bot.stop();
+  const saves = b.saves.length;
+  const runs = b.runs.length;
+  const oks = b.oks.length;
+  t.mock.timers.tick(60 * MIN);
+  b.listener.emit("connected");
+  await flush();
+  assert.equal(b.runs.length, runs);
+  assert.equal(b.oks.length, oks);
+  assert.equal(b.saves.length, saves);
+  assert.equal(b.backups.length, 0);
+  assert.deepEqual(b.failures, []);
+  assert.deepEqual(b.exits, []);
+});
