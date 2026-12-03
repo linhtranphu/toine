@@ -33,8 +33,30 @@ test("toRow thiếu msgId hoặc threadId trả null", () => {
   assert.equal(toRow({ data: { msgId: "1" } }), null);
 });
 test("lưu trùng trong cùng group chỉ một bản ghi; source giữ của lần đầu", () => {
-  assert.equal(s.save(toRow(msg("100")), "live"), true);
-  assert.equal(s.save(toRow(msg("100")), "backfill"), false);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dup-"));
+  const file = path.join(dir, "m.sqlite");
+  const st = openStore(file);
+  try {
+    assert.equal(st.save(toRow(msg("100")), "live"), true);
+    assert.equal(st.save(toRow(msg("100")), "backfill"), false);
+    assert.equal(st.count(), 1);
+    const db = new DatabaseSync(file);
+    assert.equal(db.prepare("SELECT source FROM messages WHERE msg_id = '100'").get().source, "live");
+    db.close();
+  } finally { st.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+test("tin thiếu trường tùy chọn vẫn được lưu: trường thiếu là null", () => {
+  const m = { threadId: "g", data: { msgId: "1", content: "x" } };
+  const { raw, ...r } = toRow(m);
+  assert.deepEqual(r, { group_id: "g", msg_id: "1", sender_id: null, sender_name: null, ts: null, type: null, text: "x" });
+  assert.equal(JSON.parse(raw).data.msgId, "1");
+  assert.equal(s.save(toRow(m), "live"), true);
+  assert.equal(s.count(), 1);
+});
+test("ts không phải số thì ts null nhưng vẫn lưu", () => {
+  const r = toRow(msg("5", { ts: "abc" }));
+  assert.equal(r.ts, null);
+  assert.equal(s.save(r, "live"), true);
   assert.equal(s.count(), 1);
 });
 test("cùng msg_id ở hai group là hai bản ghi", () => {

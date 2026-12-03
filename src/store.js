@@ -13,10 +13,10 @@ export function toRow(message) {
   return {
     group_id: group,
     msg_id: String(data.msgId),
-    sender_id: data.uidFrom,
-    sender_name: data.dName,
-    ts: Number(data.ts),
-    type: data.msgType,
+    sender_id: data.uidFrom ?? null,
+    sender_name: data.dName ?? null,
+    ts: data.ts == null || Number.isNaN(Number(data.ts)) ? null : Number(data.ts),
+    type: data.msgType ?? null,
     text: typeof data.content === "string" ? data.content : null,
     raw: JSON.stringify(message),
   };
