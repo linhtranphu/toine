@@ -19,7 +19,8 @@ function makeTenant(name, vars) {
 function tenantMissing(key) {
   const vars = { ...FULL };
   delete vars[key];
-  return makeTenant(`missing-${key}`, vars);
+  // neutral name: the error embeds the path, so it must not contain the variable name
+  return makeTenant(`t${Object.keys(FULL).indexOf(key)}`, vars);
 }
 
 before(() => { tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cfg-")); });
@@ -44,5 +45,5 @@ test("từ chối tên không hợp lệ", () => {
 test("thư mục không tồn tại", () => assert.throws(() => loadConfig("nope", tmp), /không tìm thấy/));
 test("thiếu từng biến bắt buộc thì nêu đúng tên biến", () => {
   for (const key of ["TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "HEALTHCHECK_URL"])
-    assert.throws(() => loadConfig(tenantMissing(key), tmp), new RegExp(key));
+    assert.throws(() => loadConfig(tenantMissing(key), tmp), new RegExp(`thiếu biến bắt buộc ${key}\\b`));
 });
