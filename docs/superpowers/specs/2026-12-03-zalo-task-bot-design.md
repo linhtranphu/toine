@@ -95,7 +95,11 @@ Mỗi lần `connected` (kể cả lần đầu), gọi `requestOldMessages(Thre
 
 ### Phát hiện kết nối "chết lặng"
 
-Kết nối có thể vẫn mở nhưng không còn nhận gì. Ghi lại thời điểm nhận sự kiện gần nhất; quá 10 phút không có gì (kể cả ping của thư viện) thì đóng và mở lại listener, và gọi `notify()`.
+Kết nối có thể vẫn mở nhưng không còn nhận gì. Ghi lại thời điểm nhận sự kiện gần nhất; quá 30 phút không có gì thì đóng và mở lại listener (chỉ ghi log, vì group vắng ban đêm là bình thường). Chỉ gọi `notify()` nếu mở lại không thành công. Con số 30 phút sẽ chỉnh theo kết quả chạy 7 ngày.
+
+### Khi kết nối hỏng hẳn
+
+Thư viện hết lượt thử lại (`closed`) hoặc lỗi không lường trước: thông báo rồi thoát tiến trình; pm2 khởi động lại có giãn cách tăng dần. Khởi động lại sẽ login bằng cookie; cookie hỏng thì tạo QR mới và thông báo "cần quét QR".
 
 ### Sao lưu
 
