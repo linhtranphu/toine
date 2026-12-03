@@ -1,5 +1,9 @@
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { toRow, openStore } from "../src/store.js";
 import { reconcile } from "../src/reconcile.js";
 
@@ -62,7 +66,7 @@ test("group đã đủ tin: một lời gọi, inserted 0", async () => {
   const api = fakeApi({ g1: msgs });
   const r = await run(api);
   assert.equal(api.calls.length, 1);
-  assert.deepEqual(r, { inserted: 0, deaf: false, failedGroups: [] });
+  assert.deepEqual(r, { inserted: 0, deaf: false, failedGroups: [], truncatedGroups: [] });
 });
 
 test("lấp lỗ hổng nằm sau tin trực tiếp mới hơn", async () => {
@@ -129,6 +133,7 @@ test("dừng khi hasMore = 0, khi trang rỗng, khi lastMsgId không đổi, khi
 
   const err = Object.assign(new Error("hết"), { code: -69 });
   api = scripted(page(["d"], 1, "d"), err, page(["e"], 1, "e"));
+  s.setVerifiedTs("g1", 1); // mốc mẫu: chỉ đổi nếu đường -69 gọi setVerifiedTs
   const r = await run(api);
   assert.equal(api.calls.length, 2, "lỗi -69");
   assert.deepEqual(r.failedGroups, []);
@@ -148,14 +153,37 @@ test("group lỗi giữa chừng: mốc giữ nguyên", async () => {
   assert.deepEqual(r.failedGroups, ["g1"]);
 });
 
-test("tin thu hồi trong trang: gọi markUndone, không lưu như tin thường", async () => {
-  const msgs = [msg("m1", at(1)), msg("u1", at(2), { msgType: "chat.undo", content: { globalMsgId: "m1" } })];
-  const undone = [];
-  const store = { ...s, markUndone: (g, id) => { undone.push([g, id]); s.markUndone(g, id); } };
-  const r = await run(fakeApi({ g1: msgs }), { store });
-  assert.deepEqual(undone, [["g1", "m1"]]);
-  assert.equal(r.inserted, 1);
-  assert.equal(s.count("g1"), 1);
+test("tin thu hồi: tin gốc được đánh dấu undone dù gốc nằm cùng trang hay trang sau", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "reconcile-"));
+  const file = path.join(dir, "t.sqlite");
+  const store = openStore(file);
+  const reader = new DatabaseSync(file);
+  const undone = (g, id) => reader.prepare("SELECT undone FROM messages WHERE group_id = ? AND msg_id = ?").get(g, id)?.undone;
+  const recall = (id, target, ts, g) => msg(id, ts, { g, msgType: "chat.undo", content: { globalMsgId: target } });
+  try {
+    // cùng trang: thu hồi mới hơn tin gốc nên được xử lý trước
+    await run(fakeApi({ g1: [msg("m1", at(1)), msg("m2", at(2)), recall("u1", "m1", at(3), "g1")] }), { store });
+    assert.equal(undone("g1", "m1"), 1);
+    assert.equal(undone("g1", "m2"), 0);
+    assert.equal(store.count("g1"), 2); // bản thu hồi không lưu như tin thường
+    // gốc ở trang sau thu hồi
+    const later = [...cloud(60, at, "g2"), recall("u2", "m1", at(61), "g2")];
+    const api = fakeApi({ g2: later });
+    await run(api, { store });
+    assert.equal(api.calls.length, 2);
+    assert.equal(undone("g2", "m1"), 1);
+    assert.equal(undone("g2", "m2"), 0);
+  } finally { reader.close(); store.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("group lỗi giữa chừng vẫn áp các thu hồi đã gom", async () => {
+  const marks = [];
+  const store = { ...s, markUndone: (g, id) => { marks.push([g, id]); s.markUndone(g, id); } };
+  const page = { groupMsgs: [msg("u1", NOW - 1000, { msgType: "chat.undo", content: { globalMsgId: "m1" } })],
+    lastMsgId: "u1", hasMore: 1, isOld: 0, isFiltered: 0 };
+  const r = await run(scripted(page, new Error("mạng đứt")), { store });
+  assert.deepEqual(r.failedGroups, ["g1"]);
+  assert.deepEqual(marks, [["g1", "m1"]]);
 });
 
 test("deaf: live = true, group đã có mốc, tìm thấy tin thiếu cũ hơn 2 phút", async () => {
@@ -210,6 +238,14 @@ test("một group ném lỗi: các group khác vẫn chạy, group lỗi nằm t
   assert.equal(s.verifiedTs("g1"), NOW - DEAF);
   assert.equal(s.verifiedTs("g2"), null);
   assert.equal(s.verifiedTs("g3"), NOW - DEAF);
+});
+
+test("mốc cũ hơn trần 7 ngày: group nằm trong truncatedGroups; mốc 1 ngày và group mới thì không", async () => {
+  s.setVerifiedTs("old", NOW - 10 * DAY);
+  s.setVerifiedTs("recent", NOW - DAY);
+  const r = await run(fakeApi({ old: cloud(2, at, "old"), recent: cloud(2, at, "recent"), fresh: cloud(2, at, "fresh") }));
+  assert.deepEqual(r.truncatedGroups, ["old"]);
+  assert.deepEqual(r.failedGroups, []);
 });
 
 test("getAllGroups hỏng thì reconcile ném lỗi", async () => {

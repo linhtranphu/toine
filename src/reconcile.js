@@ -8,6 +8,7 @@ export async function reconcile({
   let inserted = 0;
   let deaf = false;
   const failedGroups = [];
+  const truncatedGroups = []; // watermark older than the max-age floor: the gap in between is never fetched
 
   for (const groupId of groups) {
     try {
@@ -16,6 +17,8 @@ export async function reconcile({
       const floor = Math.max(mark ?? 0, started - maxAgeMs);
       let cursor;
       let isOld = false;
+      // pages run newest to oldest, so a recall is seen before its original: apply them after paging
+      const undos = [];
       try {
         for (;;) {
           const page = await api.getCloudMessage(groupId, cursor, { isOld });
@@ -24,7 +27,7 @@ export async function reconcile({
             try {
               const r = toRow(m);
               if (!r) continue;
-              if (r.undoOf) { store.markUndone(r.group_id, r.undoOf); continue; }
+              if (r.undoOf) { undos.push([r.group_id, r.undoOf]); continue; }
               if (r.ts != null) oldest = Math.min(oldest, r.ts);
               if (store.save(r, "backfill")) {
                 inserted++;
@@ -40,12 +43,17 @@ export async function reconcile({
         }
       } catch (e) {
         if (e?.code !== -69) throw e; // -69 = nothing more to load: normal end
+      } finally {
+        for (const [g, id] of undos) {
+          try { store.markUndone(g, id); } catch { /* keep going: other recalls still apply */ }
+        }
       }
       store.setVerifiedTs(groupId, started - deafAfterMs);
+      if (mark !== null && mark < started - maxAgeMs) truncatedGroups.push(groupId);
     } catch {
       failedGroups.push(groupId);
     }
     await sleep(pageDelayMs);
   }
-  return { inserted, deaf, failedGroups };
+  return { inserted, deaf, failedGroups, truncatedGroups };
 }
