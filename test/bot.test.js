@@ -379,7 +379,7 @@ for (const late of ["resolve", "reject"]) {
     await flush();
     assert.deepEqual(b.exits, [1]);
     const before = { ...b.bot.state };
-    if (late === "resolve") c.pending[0].resolve({ ...OK, deaf: true, truncatedGroups: ["g1"] });
+    if (late === "resolve") c.pending[0].resolve({ ...OK, truncatedGroups: ["g1"] }); // không deaf: thiếu guard thì sẽ notify + đổi reconcileOk
     else c.pending[0].reject(new Error("muộn"));
     await flush();
     assert.deepEqual(b.exits, [1]);

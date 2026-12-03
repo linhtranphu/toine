@@ -53,7 +53,7 @@ pm2 save
 pm2 startup   # chỉ cần một lần mỗi máy: in ra một lệnh, chạy lệnh đó để bot tự chạy lại sau khi khởi động máy
 ```
 
-**Sau lần chạy đầu tiên, kiểm tra check trên healthchecks.io chuyển sang "up" trong khoảng 5 phút.** Check mới không báo gì cho tới ping đầu tiên, nên nếu bot hỏng ngay từ đầu sẽ không có cảnh báo nào. Không thấy "up" thì xem `pm2 logs <tên>`.
+**Sau lần chạy đầu tiên, kiểm tra check trên healthchecks.io chuyển sang "up" trong khoảng 10 phút** (ping đầu tiên chỉ đến sau lần đối soát đầu thành công). Check mới không báo gì cho tới ping đầu tiên, nên nếu bot chết mà chưa kịp gửi ping nào (sai `HEALTHCHECK_URL`, thiếu cấu hình) thì sẽ không có cảnh báo. Không thấy "up" thì xem `pm2 logs <tên>`.
 
 Xem log: `pm2 logs <tên>`. Dừng: `pm2 stop <tên>`.
 
