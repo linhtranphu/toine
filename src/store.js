@@ -1,0 +1,73 @@
+import fs from "node:fs";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+
+// Pure: no I/O. Returns a row, { undoOf, group_id } for recalls, or null when unusable.
+export function toRow(message) {
+  const data = message?.data;
+  const group = message?.threadId;
+  if (!data?.msgId || !group) return null;
+  if (data.msgType === "chat.undo" && data.content?.globalMsgId) {
+    return { undoOf: String(data.content.globalMsgId), group_id: group };
+  }
+  return {
+    group_id: group,
+    msg_id: String(data.msgId),
+    sender_id: data.uidFrom,
+    sender_name: data.dName,
+    ts: Number(data.ts),
+    type: data.msgType,
+    text: typeof data.content === "string" ? data.content : null,
+    raw: JSON.stringify(message),
+  };
+}
+
+export function openStore(dbPath) {
+  const db = new DatabaseSync(dbPath);
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    CREATE TABLE IF NOT EXISTS messages (
+      group_id TEXT, msg_id TEXT, sender_id TEXT, sender_name TEXT, ts INTEGER, type TEXT, text TEXT,
+      raw TEXT NOT NULL, undone INTEGER NOT NULL DEFAULT 0, source TEXT NOT NULL,
+      PRIMARY KEY (group_id, msg_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_messages_group_ts ON messages (group_id, ts);
+    CREATE TABLE IF NOT EXISTS sync (group_id TEXT PRIMARY KEY, verified_ts INTEGER NOT NULL);
+  `);
+  const insert = db.prepare(`INSERT OR IGNORE INTO messages
+    (group_id, msg_id, sender_id, sender_name, ts, type, text, raw, source)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  const undo = db.prepare("UPDATE messages SET undone = 1 WHERE group_id = ? AND msg_id = ?");
+  const getVerified = db.prepare("SELECT verified_ts FROM sync WHERE group_id = ?");
+  const setVerified = db.prepare(`INSERT INTO sync (group_id, verified_ts) VALUES (?, ?)
+    ON CONFLICT (group_id) DO UPDATE SET verified_ts = excluded.verified_ts`);
+  const countAll = db.prepare("SELECT COUNT(*) AS n FROM messages");
+  const countGroup = db.prepare("SELECT COUNT(*) AS n FROM messages WHERE group_id = ?");
+
+  return {
+    save(r, source) {
+      return insert.run(r.group_id, r.msg_id, r.sender_id, r.sender_name, r.ts, r.type, r.text, r.raw, source)
+        .changes === 1;
+    },
+    markUndone(groupId, msgId) { undo.run(groupId, msgId); },
+    verifiedTs(groupId) { return getVerified.get(groupId)?.verified_ts ?? null; },
+    setVerifiedTs(groupId, ts) { setVerified.run(groupId, ts); },
+    count(groupId) { return (groupId === undefined ? countAll.get() : countGroup.get(groupId)).n; },
+    backup(destPath) { db.prepare("VACUUM INTO ?").run(destPath); },
+    close() { db.close(); },
+  };
+}
+
+export function backupIfDue(store, backupDir, today, keep = 7) {
+  const dest = path.join(backupDir, `${today}.sqlite`);
+  if (fs.existsSync(dest)) return false;
+  fs.mkdirSync(backupDir, { recursive: true });
+  // write to a temp name first so a failed backup never looks like a finished one
+  const tmp = `${dest}.tmp`;
+  fs.rmSync(tmp, { force: true });
+  store.backup(tmp);
+  fs.renameSync(tmp, dest);
+  const old = fs.readdirSync(backupDir).filter((f) => /^\d{4}-\d{2}-\d{2}\.sqlite$/.test(f)).sort().slice(0, -keep);
+  for (const f of old) fs.rmSync(path.join(backupDir, f));
+  return true;
+}

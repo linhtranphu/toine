@@ -7,9 +7,9 @@
     "node": ">=24"
   },
   "scripts": {
-    "start": "node src/run.js",
-    "login": "node src/login.js",
-    "test": "node --test"
+    "start": "node --disable-warning=ExperimentalWarning src/run.js",
+    "login": "node --disable-warning=ExperimentalWarning src/login.js",
+    "test": "node --disable-warning=ExperimentalWarning --test"
   },
   "dependencies": {
     "zca-js": "^2.4.0"
