@@ -103,9 +103,15 @@ Hai lệnh:
 
 ### Lệnh login
 
-1. Tạo QR; lưu `qr.png` trong thư mục của đối tác và in đường dẫn đầy đủ ra màn hình. Nhà cung cấp đang ngồi chạy lệnh nên lấy được file ngay và gửi cho đối tác trong 100 giây.
-2. QR hết hạn hoặc bị từ chối: tạo lại, tối đa 10 lần (khoảng 17 phút), rồi dừng với thông báo.
-3. Quét xong: ghi `credentials.json` (cookie, imei, userAgent), xóa `qr.png`, in "đã login" kèm tên hiển thị của tài khoản. Lệnh login không gửi thông báo nào: người chạy đang nhìn màn hình.
+Đối tác quét QR trên một trang web tạm thời do chính lệnh login dựng lên.
+
+1. Lệnh login mở một máy chủ web nhỏ (có sẵn của Node, không thêm thư viện), chỉ nghe trên `127.0.0.1`, cổng ngẫu nhiên, và in ra đường dẫn `http://127.0.0.1:<cổng>/<mã ngẫu nhiên>`. Việc đưa trang ra internet bằng HTTPS là việc của nơi chạy: lúc thử trên máy cá nhân dùng đường hầm tạm (ví dụ `cloudflared tunnel --url`), trên VPS dùng tên miền và reverse proxy. Nhà cung cấp gửi đường dẫn HTTPS (kèm mã ngẫu nhiên) cho đối tác.
+2. Trang hiển thị mã QR và trạng thái, tự cập nhật vài giây một lần: đang chờ quét → đã quét bởi <tên hiển thị>, hãy xác nhận trên điện thoại → xong. QR hết hạn (100 giây) hoặc bị từ chối thì bot tạo mã mới và trang tự đổi, tối đa 10 lần (khoảng 17 phút), rồi trang báo hết lượt.
+3. Đường dẫn sai mã ngẫu nhiên trả 404. Trang không chứa gì ngoài QR, trạng thái và tên đối tác; không bao giờ trả cookie hay dữ liệu phiên.
+4. Sau khi đối tác xác nhận trên điện thoại, lệnh login hỏi nhà cung cấp ở terminal: "Tài khoản vừa đăng nhập: <tên hiển thị>. Lưu phiên? (y/n)". Chỉ khi trả lời `y` mới ghi `credentials.json` (cookie, imei, userAgent). Bước này chặn trường hợp người lạ có đường dẫn quét bằng tài khoản của họ.
+5. Xong (lưu, từ chối, hoặc hết lượt): máy chủ web tắt, đường dẫn chết. Lệnh login không gửi thông báo nào.
+
+Lưu ý cho đối tác: mở đường dẫn trên máy tính rồi quét bằng điện thoại; màn hình xác nhận của Zalo sẽ ghi thiết bị và vị trí của máy chạy bot, không phải của họ.
 
 ### Lệnh run — khởi động
 

@@ -277,20 +277,33 @@ test("isAuthError", () => {
 ### Task 6: Hai lệnh `login` và `run`
 
 **Files:**
-- Create: `src/login.js`, `src/run.js`, `README.md`
+- Create: `src/qr-page.js`, `src/login.js`, `src/run.js`, `README.md`
+- Test: `test/qr-page.test.js`
 
 **Interfaces:**
 - Consumes: mọi thứ ở Task 1–5 **như code thật trên nhánh, không như chữ trong Task 1–5 ở trên** (đã đổi sau các vòng review): `reconcile` trả `{ inserted, deaf, failedGroups: [{ groupId, error }], truncatedGroups }`; `isAuthError` nhận diện lỗi tên `"ZcaApiError"`; `toRow` nhận diện tin thu hồi qua `content.deleteMsg`; `describeError(e)` trong `src/describe-error.js`; `saveCredentials` ném lỗi khi dữ liệu sai dạng. Tên đối tác lấy từ `process.argv[2]`.
 
 Phụ thuộc Zalo thật nên không có test tự động; kiểm bằng tay ở Step 4–5.
 
-- [ ] **Step 1: Viết `src/login.js`.**
-  - `loadConfig`. Lỗi cấu hình: in ra, thoát 2.
-  - `new Zalo({ checkUpdate: false }).loginQR({ qrPath: config.qrPath }, callback)`:
-    - `QRCodeGenerated`: `await event.actions.saveToFile()`, rồi in ra màn hình đường dẫn tuyệt đối của `qr.png` kèm "QR hết hạn sau 100 giây (lần N/10)". Lệnh login không tạo notifier và không gửi thông báo nào.
-    - `QRCodeExpired`, `QRCodeDeclined`: dưới 10 lần thì `event.actions.retry()`, đủ 10 thì `event.actions.abort()`.
-    - `GotLoginInfo`: `saveCredentials(config.credentialsPath, event.data)`.
-  - Thành công: xóa `qr.png`, in "đã login: <tên hiển thị>", thoát 0. Thất bại: in "login chưa xong: " + `describeError(e)`, thoát 1.
+- [ ] **Step 1: Viết trang QR và `src/login.js`.**
+  - Tạo `src/qr-page.js` (test: `test/qr-page.test.js`), không import zca-js:
+    - `createQrPage({ tenant, token = crypto.randomBytes(16).toString("hex") }) → { server, token, setQr(pngBuffer, attempt), setStatus(status, detail?) }`, `server` là `http.Server` chưa `listen`.
+    - `GET /<token>` → 200, HTML tiếng Việt: tên đối tác, thẻ `<img src="/<token>/qr.png?n=...">`, dòng trạng thái; một đoạn script nhỏ gọi `GET /<token>/state` mỗi 2 giây để cập nhật ảnh (đổi `n`) và trạng thái.
+    - `GET /<token>/qr.png` → PNG hiện tại (`Cache-Control: no-store`), 404 khi chưa có.
+    - `GET /<token>/state` → JSON `{ status, detail, attempt }`; `status` thuộc `waiting | scanned | done | declined | exhausted`.
+    - Mọi đường dẫn khác, kể cả sai token → 404 không có nội dung. Chỉ nhận `GET`.
+    - Tên hiển thị và tên đối tác được escape HTML trước khi chèn vào trang.
+    - Test bằng `server.listen(0, "127.0.0.1")` và `fetch` thật tới cổng đó: đúng token → 200 và có `<img`; sai token, `/`, `POST` → 404; `qr.png` trước `setQr` → 404, sau → đúng bytes và `no-store`; `state` phản ánh `setStatus`; `detail` chứa `<script>` không xuất hiện nguyên dạng trong HTML; không phản hồi nào chứa chữ "cookie".
+  - `src/login.js`:
+    - `process.umask(0o077)`; `loadConfig`. Lỗi cấu hình: in ra, thoát 2.
+    - `createQrPage`, `server.listen(0, "127.0.0.1")`, in `http://127.0.0.1:<cổng>/<token>` và một dòng nhắc đưa cổng này ra HTTPS (xem README).
+    - `new Zalo({ checkUpdate: false }).loginQR({ qrPath: config.qrPath }, callback)`:
+      - `QRCodeGenerated`: `setQr(Buffer.from(event.data.image, "base64"), lần)`, `setStatus("waiting")`.
+      - `QRCodeScanned`: `setStatus("scanned", event.data.display_name)`; ghi nhớ tên hiển thị.
+      - `QRCodeExpired`, `QRCodeDeclined`: dưới 10 lần thì `event.actions.retry()`; đủ 10 thì `setStatus("exhausted")`, `event.actions.abort()`.
+      - `GotLoginInfo`: giữ `event.data` trong bộ nhớ, **chưa ghi file**.
+    - Khi `loginQR` trả về: hỏi ở terminal bằng `node:readline` "Tài khoản vừa đăng nhập: <tên>. Lưu phiên? (y/n)". `y` → `saveCredentials`, `setStatus("done")`, in "đã login"; khác → không ghi gì, `setStatus("declined")`, in "đã hủy".
+    - Mọi đường kết thúc: chờ 3 giây cho trang kịp hiện trạng thái cuối, `server.close()`, xóa `qr.png` nếu có. Thoát 0 khi đã lưu, 1 khi không. Lỗi in bằng `describeError(e)`.
 - [ ] **Step 2: Viết `src/run.js`** theo thứ tự:
   1. `loadConfig` → `createNotifier` → `openStore`. Lỗi cấu hình: in ra, thoát 2.
   2. Hàm `die(code, text)`: `await Promise.race([notify(text), chờ 10 giây])`, lưu cookie (mục 8), `store.close()`, `process.exit(code)`.
@@ -319,8 +332,8 @@ Phụ thuộc Zalo thật nên không có test tự động; kiểm bằng tay �
   10. Sao lưu: mỗi giờ `backupIfDue(store, config.backupDir, <ngày hôm nay>)`; lỗi → `notify`.
   11. `SIGINT`/`SIGTERM`: lưu cookie, `store.close()`, thoát 0, không thông báo.
   12. `uncaughtException`/`unhandledRejection`: `die(1, "lỗi không lường trước: <thông điệp>")`.
-- [ ] **Step 3: Viết `README.md`:** thêm đối tác (`mkdir tenants/<tên>`, chép `tenant.env.example` thành `.env`, tạo check trên healthchecks.io chu kỳ 5 phút, ân hạn 10 phút); `npm run login -- <tên>` rồi gửi file `qr.png` (đường dẫn in trên màn hình) cho đối tác trong 100 giây; cách cấu hình kênh báo (email…) trên healthchecks.io; chạy lâu dài `pm2 start src/run.js --name <tên> --exp-backoff-restart-delay=5000 --stop-exit-codes 2 -- <tên>`; bảng ý nghĩa từng tin báo và việc phải làm; cảnh báo không mở Zalo Web bằng tài khoản bot; cảnh báo đặt `DATA_DIR` ngoài OneDrive trước khi dùng dữ liệu thật; yêu cầu máy chạy bot đồng bộ giờ (NTP) — lệch quá 2 phút sẽ làm bot báo "điếc" sai hoặc bỏ sót lỗ hổng rất mới; không chạy hai tiến trình cho cùng một đối tác.
-- [ ] **Step 4: Kiểm bằng tay với tài khoản phụ.** `npm run login -- test` → mở `qr.png` theo đường dẫn in ra, quét, có `credentials.json`. `npm start -- test` → gửi 3 tin vào một group, `SELECT count(*), source FROM messages GROUP BY source` cho thấy 3 tin `live` mới. Dừng (Ctrl+C), chạy lại: không cần QR.
+- [ ] **Step 3: Viết `README.md`:** thêm đối tác (`mkdir tenants/<tên>`, chép `tenant.env.example` thành `.env`, tạo check trên healthchecks.io chu kỳ 5 phút, ân hạn 10 phút); `npm run login -- <tên>`, đưa cổng in ra lên HTTPS (ví dụ `cloudflared tunnel --url http://127.0.0.1:<cổng>`), gửi đường dẫn HTTPS kèm mã ngẫu nhiên cho đối tác, rồi trả lời `y` ở terminal sau khi kiểm tra tên tài khoản; cách cấu hình kênh báo (email…) trên healthchecks.io; chạy lâu dài `pm2 start src/run.js --name <tên> --exp-backoff-restart-delay=5000 --stop-exit-codes 2 -- <tên>`; bảng ý nghĩa từng tin báo và việc phải làm; cảnh báo không mở Zalo Web bằng tài khoản bot; cảnh báo đặt `DATA_DIR` ngoài OneDrive trước khi dùng dữ liệu thật; yêu cầu máy chạy bot đồng bộ giờ (NTP) — lệch quá 2 phút sẽ làm bot báo "điếc" sai hoặc bỏ sót lỗ hổng rất mới; không chạy hai tiến trình cho cùng một đối tác.
+- [ ] **Step 4: Kiểm bằng tay với tài khoản phụ.** `npm run login -- test` → mở đường dẫn in ra trên trình duyệt, quét, trả lời `y`, có `credentials.json`. `npm start -- test` → gửi 3 tin vào một group, `SELECT count(*), source FROM messages GROUP BY source` cho thấy 3 tin `live` mới. Dừng (Ctrl+C), chạy lại: không cần QR.
 - [ ] **Step 5: Đối chiếu giả định với dữ liệu thật** (in tạm `raw` của vài bản ghi từ SQLite, không qua log). Sai điểm nào thì sửa code và test của Task 2/4/5:
   - Cùng một tin đến qua `message` và qua `getCloudMessage` có cùng `threadId` và cùng `data.msgId` không. **Nếu khác, khử trùng và phát hiện "điếc" đều sai — phải sửa trước khi làm gì tiếp.**
   - Tin thu hồi trong trang cloud có đúng `msgType === "chat.undo"` và `content.globalMsgId` không; `globalMsgId` của sự kiện `undo` có bằng `msg_id` đã lưu không.
