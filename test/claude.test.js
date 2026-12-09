@@ -181,6 +181,9 @@ test("askClaudeCode: có model → argv thêm --model", async () => {
 test("makeClientDefault: timeout tuỳ chọn, mặc định 60000", () => {
   assert.equal(makeClientDefault("k").timeout, 60000);
   assert.equal(makeClientDefault("k", 5000).timeout, 5000);
+  const c = makeClientDefault("k", 5000);
+  assert.equal(c.baseURL, "https://api.anthropic.com");
+  assert.equal(c.maxRetries, 0);
 });
 
 // ---- askClaude ----
@@ -279,6 +282,7 @@ test("askClaude: thông điệp lỗi không chứa token, key, input hay output
     [apiEnv, { makeClient: () => apiClient(async () => { throw Object.assign(new Error(`${KEY} ${INPUT} ${OUTPUT}`), { status: 401 }); }) }],
     [apiEnv, { makeClient: () => apiClient(async () => { throw new Error(`${KEY} ${INPUT} ${OUTPUT}`); }) }],
     [apiEnv, { makeClient: () => { throw new Error(KEY); } }],
+    [proEnv, { askClaudeCode: async () => { throw Object.assign(new Error(`${TOKEN} ${INPUT} ${OUTPUT}`), { code: "REJECTED" }); } }],
     ["", {}],
   ];
   for (const [envText, deps] of cases)
@@ -295,4 +299,20 @@ test("askClaude: với askClaudeCode thật + spawn giả, token và input khôn
   assert.equal(out, OUTPUT);
   assert.ok(!JSON.stringify(calls[0].args).includes(TOKEN) && !JSON.stringify(calls[0].args).includes(INPUT));
   assert.equal(calls[0].child.stdinText, `SYS\n\n${INPUT}`);
+});
+
+test("askClaude: lỗi bất ngờ (đọc file, tạo thư mục) → FAILED, thông điệp không chứa đường dẫn", async () => {
+  const check = (promise, p) => assert.rejects(promise, (e) => {
+    assert.equal(e.code, "FAILED");
+    assert.ok(!e.message.includes(p) && !e.message.includes("EACCES"));
+    return true;
+  });
+  const a = setup(proEnv);
+  await check(run(a, { readEnvFile: (p) => { throw Object.assign(new Error(p), { code: "EISDIR" }); } }), a.envPath);
+  const b = setup(proEnv);
+  await check(run(b, { readEnvFile: (p) => { if (p === b.adminEnvPath) throw new Error(p); return { CLAUDE_CODE_OAUTH_TOKEN: TOKEN }; }, askClaudeCode: async () => "x" }), b.adminEnvPath);
+  const c = setup(proEnv);
+  fs.mkdirSync(path.dirname(c.configDir));
+  fs.writeFileSync(c.configDir, "file");
+  await check(run(c, { askClaudeCode: async () => "x" }), c.configDir);
 });

@@ -59,7 +59,25 @@ export function askClaudeCode({ bin = "claude", token, configDir, model, input, 
 export const makeClientDefault = (apiKey, timeout = 60000) => new Anthropic({ apiKey, baseURL: "https://api.anthropic.com", maxRetries: 0, timeout }); // pinned: ANTHROPIC_BASE_URL in the env must not redirect a pasted key
 
 // Answers one prompt with the bot's own credential: Pro token (claude CLI, sonnet) first, else API key (haiku). Errors carry a code and fixed text only.
-export async function askClaude({ envPath, configDir, adminEnvPath, system, input, timeoutMs = 120000, deps = {} }) {
+const ASK_ERRORS = {
+  NO_CREDENTIAL: "Bot chưa có thông tin đăng nhập Claude",
+  REJECTED: "Claude từ chối thông tin đăng nhập của bot",
+  TIMEOUT: "Claude không phản hồi kịp",
+  NOT_INSTALLED: "Claude Code chưa được cài",
+  FAILED: "Không gọi được Claude",
+};
+
+export async function askClaude(opts) {
+  try {
+    return await askClaudeInner(opts);
+  } catch (e) {
+    // Rebuilt from our own text per code: nothing from a callee, a file path or the SDK reaches the message.
+    const code = Object.hasOwn(ASK_ERRORS, e?.code) ? e.code : "FAILED";
+    throw fail(code, ASK_ERRORS[code]);
+  }
+}
+
+async function askClaudeInner({ envPath, configDir, adminEnvPath, system, input, timeoutMs = 120000, deps = {} }) {
   const readEnv = deps.readEnvFile ?? readEnvFileDefault;
   const env = readEnv(envPath);
   const token = env.CLAUDE_CODE_OAUTH_TOKEN?.trim();
