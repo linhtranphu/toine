@@ -108,7 +108,9 @@ Lệnh in `Trang admin: <PUBLIC_URL>/admin`. Nếu `cloudflared` thoát hoặc c
 ### Trang làm được và không làm được
 
 - Làm được: thêm đối tác; lưu token Pro hoặc API key của Claude cho từng đối tác (được kiểm tra trước khi lưu); tạo link QR để đối tác tự quét, rồi bạn xác nhận tài khoản và lưu phiên Zalo.
-- Không làm được: khởi động hay dừng bot. Sau khi lưu phiên mới, vẫn phải chạy tay `pm2 restart <tên>` (trang hiện sẵn lệnh này).
+- Khởi động lại bot: mỗi bot đã có phiên Zalo có nút "Khởi động lại bot". Sau khi lưu phiên mới, bấm nút này thay cho việc gõ `pm2 restart <tên>`. Nếu bot chưa từng chạy dưới pm2, lần bấm đầu sẽ chạy đúng lệnh `pm2 start` ở phần *Chạy lâu dài* rồi `pm2 save`. Bot được khởi động thừa hưởng môi trường của trang admin, nên trang admin phải được `pm2 start` từ thư mục gốc repo với đúng `DATA_DIR`. Trang chỉ báo kết quả bằng một câu; chi tiết xem `pm2 logs <tên>`.
+- Không làm được: dừng hay xóa bot, đọc tin nhắn, xem lại token/key đã lưu, hay chạy lệnh nào khác.
+- Nếu mật khẩu admin lộ, kẻ tấn công có thể gắn tài khoản Zalo khác vào một bot rồi tự bấm khởi động lại để bot dùng tài khoản đó.
 - Sai mật khẩu 5 lần thì đăng nhập admin bị khóa 15 phút (log ghi một dòng). Ai biết địa chỉ trang cũng có thể cố tình gây khóa; `pm2 restart admin` gỡ khóa ngay. Cách chặn tận gốc là đặt Cloudflare Access trước `/admin`.
 
 ### Lấy token Pro

@@ -34,7 +34,7 @@ function assertSafe(res, p) {
 }
 
 // relative: the server gets dataDir as a path relative to the cwd, like the default DATA_DIR "tenants".
-async function setup(t, { check = async () => ({ ok: true }), wrapSessions = (x) => x, relative = false } = {}) {
+async function setup(t, { check = async () => ({ ok: true }), restart = async () => ({ ok: true, started: false }), wrapSessions = (x) => x, relative = false } = {}) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "admin-server-"));
   const clock = { t: 1_800_000_000_000 };
   const auth = createAuth({ passwordHash: HASH, now: () => clock.t });
@@ -42,9 +42,11 @@ async function setup(t, { check = async () => ({ ok: true }), wrapSessions = (x)
   const sessions = wrapSessions(createLoginSessions({ startLogin: (args) => new Promise((resolve) => starts.push({ ...args, finish: resolve })) }));
   const checks = [];
   const checkCredential = async (a) => { checks.push(a); return check(a); };
+  const restarts = [];
+  const restartBot = async (a) => { restarts.push(a); return restart(a); };
   const server = createAdminServer({
     dataDir: relative ? path.relative(process.cwd(), dataDir) : dataDir,
-    publicUrl: PUBLIC, auth, sessions, checkCredential, claudeBin: "fake-claude", now: () => clock.t,
+    publicUrl: PUBLIC, auth, sessions, checkCredential, restartBot, claudeBin: "fake-claude", now: () => clock.t,
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const { port } = server.address();
@@ -85,7 +87,7 @@ async function setup(t, { check = async () => ({ ok: true }), wrapSessions = (x)
     return `sid=${sid}`;
   };
   const dashboard = async (cookie, q = "") => (await call("GET", "/admin" + q, { cookie })).text;
-  return { dataDir, auth, sessions, starts, checks, call, login, dashboard, clock, port, server };
+  return { dataDir, auth, sessions, starts, checks, restarts, call, login, dashboard, clock, port, server };
 }
 
 const snapshot = (dir) => fs.readdirSync(dir, { recursive: true }).sort().map((f) => {
@@ -93,7 +95,7 @@ const snapshot = (dir) => fs.readdirSync(dir, { recursive: true }).sort().map((f
   return fs.statSync(p).isFile() ? `${f}:${fs.readFileSync(p, "utf8")}` : f;
 }).join("\n");
 
-const POSTS = ["/admin/login", "/admin/logout", "/admin/tenants", "/admin/tenants/lan/claude", "/admin/tenants/lan/qr", "/admin/tenants/lan/confirm"];
+const POSTS = ["/admin/login", "/admin/logout", "/admin/tenants", "/admin/tenants/lan/claude", "/admin/tenants/lan/qr", "/admin/tenants/lan/confirm", "/admin/tenants/lan/restart"];
 const FORMS = { password: PW, name: "moi", healthcheckUrl: HC, credential: PRO, decision: "save" };
 
 test("không có cookie hoặc cookie sai: GET /admin là form đăng nhập, /admin/state 401, mọi POST 303 về /admin và không đổi gì", async (t) => {
@@ -116,6 +118,7 @@ test("không có cookie hoặc cookie sai: GET /admin là form đăng nhập, /a
   }
   assert.equal(snapshot(s.dataDir), before);
   assert.equal(s.checks.length, 0);
+  assert.equal(s.restarts.length, 0);
   assert.deepEqual(s.sessions.status(), []);
 });
 
@@ -166,6 +169,7 @@ test("POST thiếu Origin hoặc Origin lạ → 403 trên mọi route POST, k�
   }
   assert.equal(snapshot(s.dataDir), before);
   assert.equal(s.checks.length, 0);
+  assert.equal(s.restarts.length, 0);
   assert.deepEqual(s.sessions.status(), []);
   assert.equal((await s.call("GET", "/admin/state", { cookie })).status, 200, "logout did not run");
   // one fixed line per minute at most, never the header value
@@ -403,7 +407,7 @@ test("QR: qr.png cũng bắt đầu đăng nhập", async (t) => {
   assert.equal(s.starts.length, 1);
 });
 
-test("xác nhận: không có gì → nothing-to-confirm; lưu → confirmed rồi pm2 restart; hủy → cancelled", async (t) => {
+test("xác nhận: không có gì → nothing-to-confirm; lưu → confirmed rồi gợi ý bấm nút khởi động lại; hủy → cancelled", async (t) => {
   const s = await setup(t);
   const cookie = await s.login();
   addTenant(s.dataDir, "lan", HC);
@@ -433,7 +437,8 @@ test("xác nhận: không có gì → nothing-to-confirm; lưu → confirmed r�
   lan.finish("saved");
   await new Promise((r) => setImmediate(r));
   page = await s.dashboard(cookie);
-  assert.match(page, /pm2 restart lan/);
+  assert.match(page, /Bấm “Khởi động lại bot”/);
+  assert.ok(!page.includes("pm2 restart"));
 });
 
 test("/admin/state: JSON của status() không có token", async (t) => {
@@ -652,4 +657,71 @@ test("headersTimeout và requestTimeout 15 giây", async (t) => {
   const s = await setup(t);
   assert.equal(s.server.headersTimeout, 15_000);
   assert.equal(s.server.requestTimeout, 15_000);
+});
+
+const withSession = (dataDir, name) => fs.writeFileSync(path.join(dataDir, name, "credentials.json"), "{}");
+
+test("khởi động lại bot: nút chỉ hiện ở bot đã có phiên; chưa có phiên → restart-no-session, không chạy gì", async (t) => {
+  const s = await setup(t);
+  const cookie = await s.login();
+  addTenant(s.dataDir, "lan", HC);
+  addTenant(s.dataDir, "mai", HC);
+  withSession(s.dataDir, "lan");
+  const page = await s.dashboard(cookie);
+  assert.ok(page.includes('action="/admin/tenants/lan/restart"'));
+  assert.ok(!page.includes('action="/admin/tenants/mai/restart"'));
+  assert.equal((await s.call("POST", "/admin/tenants/mai/restart", { cookie, form: "" })).location, "/admin?msg=restart-no-session");
+  assert.equal((await s.call("POST", "/admin/tenants/khong-co/restart", { cookie, form: "" })).status, 404);
+  assert.equal((await s.call("POST", "/admin/tenants/-x/restart", { cookie, form: "" })).status, 404);
+  assert.equal(s.restarts.length, 0);
+});
+
+test("khởi động lại bot: mỗi kết quả của pm2 ra đúng một thông báo cố định; chỉ tên bot được truyền đi", async (t) => {
+  let result;
+  const s = await setup(t, { restart: async () => result });
+  const cookie = await s.login();
+  addTenant(s.dataDir, "lan", HC);
+  withSession(s.dataDir, "lan");
+  const cases = [
+    [{ ok: true, started: false }, "restarted", /Đã khởi động lại bot/],
+    [{ ok: true, started: true }, "started", /lần đầu/],
+    [{ ok: false, reason: "NOT_INSTALLED" }, "restart-NOT_INSTALLED", /chưa cài pm2/],
+    [{ ok: false, reason: "TIMEOUT" }, "restart-TIMEOUT", /30 giây/],
+    [{ ok: false, reason: "FAILED" }, "restart-FAILED", /pm2 logs/],
+    [{ ok: false, reason: "<script>" }, "restart-FAILED", /pm2 logs/],
+    [undefined, "restart-FAILED", /pm2 logs/],
+  ];
+  for (const [r, code, text] of cases) {
+    result = r;
+    const res = await s.call("POST", "/admin/tenants/lan/restart", { cookie, form: { name: "khac", x: "; rm -rf" } });
+    assert.equal(res.location, `/admin?msg=${code}`);
+    assert.match(await s.dashboard(cookie, `?msg=${code}`), text);
+  }
+  assert.deepEqual(s.restarts, cases.map(() => ({ name: "lan" })));
+});
+
+test("khởi động lại bot: mỗi lúc một lệnh; lệnh ném lỗi thì cờ vẫn được gỡ", async (t) => {
+  let release, calls = 0;
+  const s = await setup(t, {
+    restart: () => {
+      calls++;
+      if (calls === 1) return new Promise((r) => (release = r));
+      if (calls === 2) throw new Error("hỏng");
+      return { ok: true, started: false };
+    },
+  });
+  const logged = [];
+  t.mock.method(console, "error", (...a) => logged.push(a.join(" ")));
+  const cookie = await s.login();
+  addTenant(s.dataDir, "lan", HC);
+  withSession(s.dataDir, "lan");
+  const first = s.call("POST", "/admin/tenants/lan/restart", { cookie, form: "" });
+  while (!release) await new Promise((r) => setImmediate(r));
+  assert.equal((await s.call("POST", "/admin/tenants/lan/restart", { cookie, form: "" })).location, "/admin?msg=restart-busy");
+  assert.equal(calls, 1);
+  release({ ok: true, started: false });
+  assert.equal((await first).location, "/admin?msg=restarted");
+  assert.equal((await s.call("POST", "/admin/tenants/lan/restart", { cookie, form: "" })).status, 500); // throws
+  assert.equal(logged.length, 1);
+  assert.equal((await s.call("POST", "/admin/tenants/lan/restart", { cookie, form: "" })).location, "/admin?msg=restarted");
 });

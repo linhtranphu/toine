@@ -26,6 +26,13 @@ const MESSAGES = {
   confirmed: "Đã xác nhận — xem cột đăng nhập QR để biết kết quả.",
   cancelled: "Đã hủy đăng nhập.",
   "nothing-to-confirm": "Không có đăng nhập nào đang chờ xác nhận.",
+  restarted: "Đã khởi động lại bot.",
+  started: "Đã khởi động bot lần đầu dưới pm2.",
+  "restart-no-session": "Bot này chưa có phiên Zalo. Hãy tạo link QR và lưu phiên trước.",
+  "restart-busy": "Đang khởi động một bot khác, thử lại sau.",
+  "restart-NOT_INSTALLED": "Máy chưa cài pm2 (npm install -g pm2).",
+  "restart-TIMEOUT": "pm2 không trả lời sau 30 giây.",
+  "restart-FAILED": "Không khởi động được bot. Xem pm2 logs của bot đó.",
 };
 const STATE_TEXT = {
   pending: "Chờ mở link",
@@ -108,12 +115,13 @@ ${notice(msg)}<form method="post" action="/admin/login">
 <label>Mật khẩu <input type="password" name="password" autocomplete="current-password" required autofocus></label>
 <button>Đăng nhập</button></form>`);
 
-export function createAdminServer({ dataDir, publicUrl, auth, sessions, checkCredential, claudeBin = "claude", now = Date.now }) {
+export function createAdminServer({ dataDir, publicUrl, auth, sessions, checkCredential, restartBot, claudeBin = "claude", now = Date.now }) {
   // publicUrl may be a function: with --local the port is known only after listen.
   const base = () => (typeof publicUrl === "function" ? publicUrl() : publicUrl);
   const linkBase = () => base().replace(/\/+$/, "");
 
   let checking = false; // one credential check at a time for the whole server
+  let restarting = false; // one pm2 command at a time
   let lastOriginLog = -Infinity;
 
   // Percent-decoded, validated name of an existing tenant, or null.
@@ -140,10 +148,12 @@ export function createAdminServer({ dataDir, publicUrl, auth, sessions, checkCre
       login += `<br>Tài khoản: <b>${esc(s.displayName)}</b>
 <form method="post" action="${action("confirm")}"><button name="decision" value="save">Lưu phiên</button> <button name="decision" value="cancel">Hủy</button></form>`;
     }
-    if (s?.state === "saved") login += `<br>Chạy: <code>pm2 restart ${n}</code>`;
+    if (s?.state === "saved") login += "<br>Bấm “Khởi động lại bot” để bot dùng phiên mới.";
+    const restart = t.hasSession ? `
+<form method="post" action="${action("restart")}"><button>Khởi động lại bot</button></form>` : "";
     return `<tr><td>${n}</td><td>${t.hasSession ? `có (${time(t.sessionSavedAt)})` : "chưa"}</td><td>${claude}</td><td>${login}</td><td>
 <form method="post" action="${action("claude")}"><input type="password" name="credential" autocomplete="new-password" placeholder="sk-ant-oat… hoặc sk-ant-api…" required> <button>Lưu Claude</button></form>
-<form method="post" action="${action("qr")}"><button>Tạo link QR</button></form></td></tr>`;
+<form method="post" action="${action("qr")}"><button>Tạo link QR</button></form>${restart}</td></tr>`;
   };
 
   const dashboard = (msg) => {
@@ -174,7 +184,7 @@ setInterval(async () => {
   };
 
   async function post(req, res, p) {
-    const t = /^\/admin\/tenants\/([^/]+)\/(claude|qr|confirm)$/.exec(p);
+    const t = /^\/admin\/tenants\/([^/]+)\/(claude|qr|confirm|restart)$/.exec(p);
     if (!t && !["/admin/login", "/admin/logout", "/admin/tenants"].includes(p)) return send(res, 404);
     const sid = sidOf(req);
     if (p !== "/admin/login" && !auth.check(sid)) return redirect(res);
@@ -232,6 +242,16 @@ setInterval(async () => {
         return redirect(res, "qr-failed");
       }
       return redirect(res, "qr-created");
+    }
+    if (t[2] === "restart") {
+      // the only command this page runs: fixed pm2 argument lists, the validated tenant name is the one variable
+      if (!listTenants(dataDir).find((x) => x.name === name)?.hasSession) return redirect(res, "restart-no-session");
+      if (restarting) return redirect(res, "restart-busy");
+      let r;
+      restarting = true;
+      try { r = await restartBot({ name }); } finally { restarting = false; }
+      if (r?.ok) return redirect(res, r.started ? "started" : "restarted");
+      return redirect(res, Object.hasOwn(MESSAGES, `restart-${r?.reason}`) ? `restart-${r.reason}` : "restart-FAILED");
     }
     const decision = field("decision");
     if (decision !== "save" && decision !== "cancel") return send(res, 400);

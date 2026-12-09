@@ -169,8 +169,16 @@ Quyết định của người dùng (2026-12-04): bot chạy trên máy riêng;
 **Trang admin KHÔNG làm được** (giới hạn thiệt hại nếu mật khẩu lộ)
 
 - Không đọc được tin nhắn, cookie Zalo, API key đã lưu, hay URL healthchecks.
-- Không chạy lệnh, không khởi động/dừng bot. Sau khi lưu phiên, trang chỉ hiện dòng lệnh `pm2 restart <tên>` để admin tự chạy.
-- Hệ quả còn lại nếu lộ mật khẩu: kẻ tấn công có thể gắn tài khoản Zalo khác vào một đối tác, thay API key, thêm đối tác rỗng.
+- Không chạy lệnh nào do yêu cầu chọn; không dừng hay xóa bot. Ngoại lệ duy nhất là nút khởi động lại bot (mục dưới).
+- Hệ quả còn lại nếu lộ mật khẩu: kẻ tấn công có thể gắn tài khoản Zalo khác vào một đối tác, thay API key, thêm đối tác rỗng, và (từ khi có nút khởi động lại) tự kích hoạt tài khoản vừa gắn mà không cần người vận hành chạy lệnh.
+
+**Nút "Khởi động lại bot"** (quyết định của người dùng 2026-12-09: bước `pm2 restart <tên>` phải là một nút trong trang admin)
+
+- Mỗi dòng bot đã có phiên Zalo có nút này: `POST /admin/tenants/<tên>/restart` (cần đăng nhập, kiểm tra `Origin` như mọi POST).
+- Máy chủ chạy `pm2 restart <tên>` (danh sách tham số cố định, không qua shell). Nếu pm2 báo chưa có tiến trình tên đó thì chạy `pm2 start <đường dẫn tuyệt đối src/run.js> --name <tên> --exp-backoff-restart-delay=5000 --stop-exit-codes 2 -- <tên>` rồi `pm2 save` — đúng lệnh trong README.
+- Tên phải qua kiểm tra tên bot, là một bot đang có, không bắt đầu bằng `-`, không phải `all`/`admin`; nếu không thì từ chối, không chạy gì.
+- Mỗi lúc một lệnh; quá 30 giây thì dừng và báo lỗi. Đầu ra của pm2 không hiện lên trang và không ghi log; trang chỉ hiện một trong các thông báo cố định (đã khởi động lại / đã khởi động lần đầu / máy chưa cài pm2 / không khởi động được, xem `pm2 logs <tên>`).
+- Trang admin vẫn không dừng, không xóa bot và không chạy lệnh nào khác.
 
 **Dùng lại**: logic đăng nhập QR tách khỏi `src/login.js` thành một hàm dùng chung; lệnh `npm run login -- <tên>` ở terminal giữ nguyên hành vi.
 

@@ -1,10 +1,14 @@
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { readEnvFile } from "./env-file.js";
 import { createAuth } from "./admin-auth.js";
 import { createLoginSessions } from "./login-sessions.js";
 import { createAdminServer } from "./admin-server.js";
 import { TUNNEL_NAME_RE } from "./tunnel.js";
 import { checkCredential as realCheck } from "./claude.js";
+import { restartBot as realRestart } from "./pm2.js";
+
+const RUN_SCRIPT = fileURLToPath(new URL("./run.js", import.meta.url));
 
 export function parseAdminArgs(argv) {
   const out = { mode: "serve", local: false };
@@ -47,7 +51,7 @@ export function loadAdminSettings(dataDir, { local }) {
   return { passwordHash, publicUrl, tunnelName, claudeBin };
 }
 
-// deps: { startLogin, checkCredential } (injected by tests; admin.js passes the real startLogin).
+// deps: { startLogin, checkCredential, restartBot } (injected by tests; admin.js passes the real startLogin).
 export function buildAdmin({ dataDir, settings, deps }) {
   const auth = createAuth({ passwordHash: settings.passwordHash });
   const sessions = createLoginSessions({ startLogin: deps.startLogin });
@@ -57,6 +61,7 @@ export function buildAdmin({ dataDir, settings, deps }) {
     auth,
     sessions,
     checkCredential: deps.checkCredential ?? realCheck,
+    restartBot: deps.restartBot ?? (({ name }) => realRestart({ name, runScript: RUN_SCRIPT })),
     claudeBin: settings.claudeBin,
   });
   return { server, sessions };
