@@ -142,13 +142,13 @@ Quyết định của người dùng (2026-12-04): bot chạy trên máy riêng;
 - Đăng nhập đúng → cookie phiên ngẫu nhiên, `HttpOnly; Secure; SameSite=Strict`, sống 12 giờ, lưu trong bộ nhớ (khởi động lại là đăng nhập lại).
 - Sai mật khẩu: so sánh thời gian hằng; sau 5 lần sai liên tiếp khóa đăng nhập 15 phút (toàn cục, không theo IP vì mọi yêu cầu đều đến từ tunnel).
 - Mọi yêu cầu thay đổi dữ liệu là POST và phải có `Origin` trùng với host đang phục vụ.
-- Header an toàn như trang QR hiện tại (CSP, `Referrer-Policy: no-referrer`), thêm `Cache-Control: no-store`.
+- Header an toàn như trang QR hiện tại (CSP), thêm `Cache-Control: no-store`. `Referrer-Policy`: `same-origin` cho `/admin*` (với `no-referrer` trình duyệt gửi `Origin: null` và mọi form bị từ chối), `no-referrer` cho `/q/*` (token nằm trong URL).
 
 **Trang admin làm được**
 
 - Danh sách đối tác (thư mục con của `DATA_DIR`): tên, có phiên Zalo chưa và lưu lúc nào, thông tin Claude: loại (Pro/API), 4 ký tự cuối, ngày lưu; với token Pro thêm ngày hết hạn ước tính (ngày lưu + 1 năm).
 - Thêm đối tác: tên (theo regex tên hiện có) + `HEALTHCHECK_URL` → tạo thư mục và `.env`.
-- "Tạo link QR" cho một đối tác: sinh token, hiện link `/q/<token>` để gửi đối tác. QR chỉ bắt đầu sinh khi trang QR được mở lần đầu; link hết hạn sau 30 phút, hoặc 1 phút sau khi đăng nhập xong/hủy (để trang QR kịp hiện kết quả). Mỗi đối tác tối đa một lần đăng nhập đang chạy.
+- "Tạo link QR" cho một đối tác: sinh token, hiện link `/q/<token>` để gửi đối tác. QR chỉ bắt đầu sinh khi trang QR được mở trong trình duyệt lần đầu (yêu cầu `/state` hoặc `/qr.png` của trang, không phải lượt tải HTML — để bản xem trước link của ứng dụng chat không kích hoạt đăng nhập); link hết hạn sau 30 phút, hoặc 1 phút sau khi đăng nhập xong/hủy (để trang QR kịp hiện kết quả). Mỗi đối tác tối đa một lần đăng nhập đang chạy.
 - Xác nhận tài khoản: khi đối tác quét xong, admin thấy tên hiển thị (đã lọc ký tự điều khiển) và bấm "Lưu phiên" hoặc "Hủy"; không bấm trong 5 phút = hủy. Thay cho câu hỏi y/n ở terminal.
 - Nhập thông tin Claude cho một đối tác — một ô, nhận một trong hai loại, phân biệt theo tiền tố; loại khác bị từ chối:
   - `sk-ant-oat…` — token gói Pro, lấy bằng `claude setup-token` trên máy đã đăng nhập tài khoản Pro đó (sống 1 năm, không tự gia hạn). Ghi vào `.env` của đối tác là `CLAUDE_CODE_OAUTH_TOKEN`.
