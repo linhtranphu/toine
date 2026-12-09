@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import Anthropic from "@anthropic-ai/sdk";
+import { readEnvFile as readEnvFileDefault } from "./env-file.js";
 
 export function credentialKind(value) {
   if (typeof value !== "string") return null;
@@ -15,7 +16,7 @@ export function credentialKind(value) {
 const fail = (code, text) => Object.assign(new Error(text), { code });
 const KEEP = ["PATH", "HOME", "TMPDIR", "PREFIX", "LD_PRELOAD", "LANG"];
 
-export function askClaudeCode({ bin = "claude", token, configDir, input, timeoutMs = 60000, spawn = nodeSpawn, env = process.env }) {
+export function askClaudeCode({ bin = "claude", token, configDir, model, input, timeoutMs = 60000, spawn = nodeSpawn, env = process.env }) {
   return new Promise((resolve, reject) => {
     let cwd;
     let timer;
@@ -33,7 +34,7 @@ export function askClaudeCode({ bin = "claude", token, configDir, input, timeout
       for (const k of KEEP) if (env[k] != null) childEnv[k] = env[k];
       childEnv.CLAUDE_CODE_OAUTH_TOKEN = token;
       childEnv.CLAUDE_CONFIG_DIR = configDir;
-      const child = spawn(bin, ["-p", "--tools", "", "--no-session-persistence"], { cwd, env: childEnv, shell: false, stdio: ["pipe", "pipe", "pipe"] });
+      const child = spawn(bin, ["-p", ...(model ? ["--model", model] : []), "--tools", "", "--no-session-persistence"], { cwd, env: childEnv, shell: false, stdio: ["pipe", "pipe", "pipe"] });
       let out = "";
       let exited = false;
       child.on("exit", () => (exited = true));
@@ -55,7 +56,39 @@ export function askClaudeCode({ bin = "claude", token, configDir, input, timeout
   });
 }
 
-export const makeClientDefault = (apiKey) => new Anthropic({ apiKey, baseURL: "https://api.anthropic.com", maxRetries: 0, timeout: 60000 }); // pinned: ANTHROPIC_BASE_URL in the env must not redirect a pasted key
+export const makeClientDefault = (apiKey, timeout = 60000) => new Anthropic({ apiKey, baseURL: "https://api.anthropic.com", maxRetries: 0, timeout }); // pinned: ANTHROPIC_BASE_URL in the env must not redirect a pasted key
+
+// Answers one prompt with the bot's own credential: Pro token (claude CLI, sonnet) first, else API key (haiku). Errors carry a code and fixed text only.
+export async function askClaude({ envPath, configDir, adminEnvPath, system, input, timeoutMs = 120000, deps = {} }) {
+  const readEnv = deps.readEnvFile ?? readEnvFileDefault;
+  const env = readEnv(envPath);
+  const token = env.CLAUDE_CODE_OAUTH_TOKEN?.trim();
+  const apiKey = env.ANTHROPIC_API_KEY?.trim();
+  let answer;
+  if (token) {
+    const bin = readEnv(adminEnvPath).CLAUDE_BIN?.trim() || "claude";
+    fs.mkdirSync(configDir, { recursive: true, mode: 0o700 });
+    try {
+      answer = await (deps.askClaudeCode ?? askClaudeCode)({ bin, token, configDir, model: "sonnet", input: system + "\n\n" + input, timeoutMs });
+    } catch (e) {
+      if (e?.code === "REJECTED" || e?.code === "TIMEOUT" || e?.code === "NOT_INSTALLED") throw e; // fixed text, set by askClaudeCode
+      throw fail("FAILED", "Không gọi được Claude");
+    }
+  } else if (apiKey) {
+    try {
+      const res = await (deps.makeClient ?? makeClientDefault)(apiKey, timeoutMs).messages.create({
+        model: "claude-haiku-5-5", max_tokens: 1024, system, messages: [{ role: "user", content: input }],
+      });
+      answer = res.content.filter((b) => b.type === "text").map((b) => b.text).join("");
+    } catch (e) {
+      if (e?.status === 401 || e?.status === 403) throw fail("REJECTED", "Claude từ chối thông tin đăng nhập của bot");
+      if (e instanceof Anthropic.APIConnectionTimeoutError) throw fail("TIMEOUT", "Claude không phản hồi kịp");
+      throw fail("FAILED", "Không gọi được Claude");
+    }
+  } else throw fail("NO_CREDENTIAL", "Bot chưa có thông tin đăng nhập Claude");
+  if (typeof answer !== "string" || !answer.trim()) throw fail("FAILED", "Claude không trả lời");
+  return answer.trim();
+}
 
 export async function checkCredential({ kind, value, bin, configDir, deps = {} }) {
   const ask = deps.askClaudeCode ?? askClaudeCode;

@@ -3,7 +3,10 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import fs from "node:fs";
-import { credentialKind, askClaudeCode, checkCredential, makeClientDefault } from "../src/claude.js";
+import os from "node:os";
+import path from "node:path";
+import Anthropic from "@anthropic-ai/sdk";
+import { credentialKind, askClaudeCode, askClaude, checkCredential, makeClientDefault } from "../src/claude.js";
 
 const TOKEN = "sk-ant-oat01-SECRETSECRETSECRETSECRET";
 const INPUT = "nội dung bí mật của người dùng";
@@ -167,4 +170,129 @@ test("checkCredential never rejects, even on non-Error throws", async () => {
   assert.deepEqual(r2, { ok: false, reason: "không kết nối được tới Claude API" });
   const r3 = await checkCredential({ kind: "api", value: "K", deps: { makeClient: () => failClient(undefined) } });
   assert.equal(r3.ok, false);
+});
+
+test("askClaudeCode: có model → argv thêm --model", async () => {
+  const { spawn, calls } = fakeSpawn((c) => { c.stdout.write("OK"); c.emit("close", 0); });
+  await ask(spawn, { model: "sonnet" });
+  assert.deepEqual(calls[0].args, ["-p", "--model", "sonnet", "--tools", "", "--no-session-persistence"]);
+});
+
+test("makeClientDefault: timeout tuỳ chọn, mặc định 60000", () => {
+  assert.equal(makeClientDefault("k").timeout, 60000);
+  assert.equal(makeClientDefault("k", 5000).timeout, 5000);
+});
+
+// ---- askClaude ----
+const KEY = "sk-ant-api03-KEYKEYKEYKEYKEYKEYKEY";
+const OUTPUT = "câu trả lời bí mật của claude";
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "askclaude-"));
+test.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
+let n = 0;
+function setup(envText, adminText) {
+  const d = path.join(tmpDir, String(n++));
+  fs.mkdirSync(d);
+  const envPath = path.join(d, ".env");
+  const adminEnvPath = path.join(d, "admin.env");
+  if (envText != null) fs.writeFileSync(envPath, envText);
+  if (adminText != null) fs.writeFileSync(adminEnvPath, adminText);
+  return { envPath, adminEnvPath, configDir: path.join(d, "claude", "deep") };
+}
+const proEnv = `CLAUDE_CODE_OAUTH_TOKEN=${TOKEN}\n`;
+const apiEnv = `ANTHROPIC_API_KEY=${KEY}\n`;
+const run = (paths, deps, extra = {}) => askClaude({ ...paths, system: "SYS", input: INPUT, deps, ...extra });
+const apiClient = (create) => ({ messages: { create } });
+
+test("askClaude: token Pro → askClaudeCode với sonnet, bin mặc định, tạo configDir", async () => {
+  const p = setup(proEnv);
+  let seen;
+  const out = await run(p, { askClaudeCode: async (a) => { seen = a; return "xong"; } }, { timeoutMs: 777 });
+  assert.equal(out, "xong");
+  assert.deepEqual(seen, { bin: "claude", token: TOKEN, configDir: p.configDir, model: "sonnet", input: `SYS\n\n${INPUT}`, timeoutMs: 777 });
+  assert.ok(fs.statSync(p.configDir).isDirectory());
+});
+
+test("askClaude: CLAUDE_BIN từ admin.env; thiếu key → claude", async () => {
+  let bin;
+  const deps = { askClaudeCode: async (a) => { bin = a.bin; return "ok"; } };
+  await run(setup(proEnv, "CLAUDE_BIN=/opt/claude\n"), deps);
+  assert.equal(bin, "/opt/claude");
+  await run(setup(proEnv, "OTHER=1\n"), deps);
+  assert.equal(bin, "claude");
+});
+
+test("askClaude: mã lỗi của askClaudeCode đi qua", async () => {
+  for (const code of ["REJECTED", "TIMEOUT", "NOT_INSTALLED"])
+    await assert.rejects(run(setup(proEnv), { askClaudeCode: async () => { throw codeErr(code); } }), { code });
+});
+
+test("askClaude: API key → body đúng, timeout truyền xuống, ghép block text", async () => {
+  const p = setup(apiEnv);
+  let key, tmo, body;
+  const makeClient = (k, t) => { key = k; tmo = t; return apiClient(async (b) => { body = b; return { content: [{ type: "text", text: " a" }, { type: "tool_use" }, { type: "text", text: "b " }] }; }); };
+  assert.equal(await run(p, { makeClient }, { timeoutMs: 4321 }), "ab");
+  assert.equal(key, KEY);
+  assert.equal(tmo, 4321);
+  assert.deepEqual(body, { model: "claude-haiku-5-5", max_tokens: 1024, system: "SYS", messages: [{ role: "user", content: INPUT }] });
+});
+
+test("askClaude: có cả hai → ưu tiên token Pro", async () => {
+  let used;
+  await run(setup(proEnv + apiEnv), { askClaudeCode: async () => { used = "pro"; return "x"; }, makeClient: () => { used = "api"; } });
+  assert.equal(used, "pro");
+});
+
+test("askClaude: không có gì (kể cả thiếu .env) → NO_CREDENTIAL", async () => {
+  await assert.rejects(run(setup("OTHER=1\n"), {}), { code: "NO_CREDENTIAL" });
+  await assert.rejects(run(setup(null), {}), { code: "NO_CREDENTIAL" });
+});
+
+test("askClaude: đọc lại .env mỗi lần gọi", async () => {
+  const p = setup(null);
+  const deps = { askClaudeCode: async () => "ok" };
+  await assert.rejects(run(p, deps), { code: "NO_CREDENTIAL" });
+  fs.writeFileSync(p.envPath, proEnv);
+  assert.equal(await run(p, deps), "ok");
+  fs.writeFileSync(p.envPath, "");
+  await assert.rejects(run(p, deps), { code: "NO_CREDENTIAL" });
+});
+
+test("askClaude: lỗi API ánh xạ mã", async () => {
+  const via = (e) => run(setup(apiEnv), { makeClient: () => apiClient(async () => { throw e; }) });
+  for (const status of [401, 403]) await assert.rejects(via(Object.assign(new Error(KEY), { status })), { code: "REJECTED" });
+  await assert.rejects(via(new Anthropic.APIConnectionTimeoutError()), { code: "TIMEOUT" });
+  await assert.rejects(via(Object.assign(new Error(KEY), { status: 500 })), { code: "FAILED" });
+  await assert.rejects(via(new Error("net")), { code: "FAILED" });
+  await assert.rejects(via(undefined), { code: "FAILED" });
+});
+
+test("askClaude: câu trả lời rỗng → FAILED (cả hai đường)", async () => {
+  await assert.rejects(run(setup(proEnv), { askClaudeCode: async () => "  \n" }), { code: "FAILED" });
+  await assert.rejects(run(setup(apiEnv), { makeClient: () => apiClient(async () => ({ content: [{ type: "text", text: " " }] })) }), { code: "FAILED" });
+});
+
+test("askClaude: thông điệp lỗi không chứa token, key, input hay output", async () => {
+  const leaks = [TOKEN, KEY, INPUT, OUTPUT, "SYS"];
+  const cases = [
+    [proEnv, { askClaudeCode: async () => { throw Object.assign(new Error(`${TOKEN} ${INPUT} ${OUTPUT}`), { code: "WEIRD" }); } }],
+    [proEnv, { askClaudeCode: async () => "" }],
+    [apiEnv, { makeClient: () => apiClient(async () => { throw Object.assign(new Error(`${KEY} ${INPUT} ${OUTPUT}`), { status: 401 }); }) }],
+    [apiEnv, { makeClient: () => apiClient(async () => { throw new Error(`${KEY} ${INPUT} ${OUTPUT}`); }) }],
+    [apiEnv, { makeClient: () => { throw new Error(KEY); } }],
+    ["", {}],
+  ];
+  for (const [envText, deps] of cases)
+    await assert.rejects(run(setup(envText), deps), (e) => {
+      assert.match(e.code, /^(NO_CREDENTIAL|REJECTED|TIMEOUT|NOT_INSTALLED|FAILED)$/);
+      for (const s of leaks) assert.ok(!e.message.includes(s));
+      return true;
+    });
+});
+
+test("askClaude: với askClaudeCode thật + spawn giả, token và input không vào argv, input qua stdin", async () => {
+  const { spawn, calls } = fakeSpawn((c) => { c.stdout.write(OUTPUT); c.emit("close", 0); });
+  const out = await run(setup(proEnv), { askClaudeCode: (a) => askClaudeCode({ ...a, spawn, env: { PATH: "/bin" } }) });
+  assert.equal(out, OUTPUT);
+  assert.ok(!JSON.stringify(calls[0].args).includes(TOKEN) && !JSON.stringify(calls[0].args).includes(INPUT));
+  assert.equal(calls[0].child.stdinText, `SYS\n\n${INPUT}`);
 });

@@ -23,13 +23,17 @@ after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 test("đọc cấu hình hợp lệ: chỉ cần HEALTHCHECK_URL", () => {
   makeTenant("acme", FULL);
   const c = loadConfig("acme", tmp);
-  assert.deepEqual(Object.keys(c).sort(), ["backupDir", "credentialsPath", "dbPath", "dir", "healthcheckUrl", "name", "qrPath"]);
+  assert.deepEqual(Object.keys(c).sort(), ["adminEnvPath", "backupDir", "claudeConfigDir", "credentialsPath", "dbPath", "dir", "envPath", "healthcheckUrl", "name", "qrPath"]);
   assert.equal(c.name, "acme");
   assert.equal(c.healthcheckUrl, "https://hc.example/ping/UUID");
   assert.equal(c.dbPath, path.join(tmp, "acme", "messages.sqlite"));
   assert.equal(c.credentialsPath, path.join(tmp, "acme", "credentials.json"));
   assert.equal(c.qrPath, path.join(tmp, "acme", "qr.png"));
   assert.equal(c.backupDir, path.join(tmp, "acme", "backups"));
+  assert.equal(c.envPath, path.join(tmp, "acme", ".env"));
+  assert.equal(c.claudeConfigDir, path.resolve(tmp, "acme", "claude"));
+  assert.ok(path.isAbsolute(c.claudeConfigDir));
+  assert.equal(c.adminEnvPath, path.join(tmp, "admin.env"));
 });
 test("từ chối tên không hợp lệ", () => {
   for (const bad of ["", "../x", "a/b", "a b", undefined])

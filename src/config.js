@@ -20,6 +20,9 @@ export function loadConfig(tenantName, dataDir = process.env.DATA_DIR ?? "tenant
   return {
     name: tenantName,
     dir,
+    envPath,
+    claudeConfigDir: path.resolve(dir, "claude"),
+    adminEnvPath: path.join(dataDir, "admin.env"),
     dbPath: path.join(dir, "messages.sqlite"),
     credentialsPath: path.join(dir, "credentials.json"),
     qrPath: path.join(dir, "qr.png"),
