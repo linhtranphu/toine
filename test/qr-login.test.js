@@ -90,3 +90,14 @@ test("loginQR lỗi chứa cookie → error, không in nguyên văn, trạng th�
   assert.ok(!fs.existsSync(credentialsPath));
   assert.ok(!fs.existsSync(qrPath));
 });
+
+test("xóa file QR lỗi → vẫn trả saved, chỉ ghi log mô tả lỗi", async (t) => {
+  const err = t.mock.method(console, "error", () => {});
+  t.mock.method(fs, "rmSync", () => { throw Object.assign(new Error("EPERM: không xóa được"), { code: "EPERM" }); });
+  const r = await qrLogin({ zalo: happyZalo, qrPath, credentialsPath, page, confirm: async () => true });
+  assert.equal(r, "saved");
+  assert.equal(err.mock.callCount(), 1);
+  assert.match(err.mock.calls[0].arguments.join(" "), /EPERM/);
+  t.mock.restoreAll();
+  fs.rmSync(dir, { recursive: true, force: true });
+});

@@ -84,6 +84,7 @@ function shutdown(code) {
   process.exit(code);
 }
 for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => shutdown(0));
+process.on("exit", () => tunnel?.stop()); // a crash without shutdown must not leave cloudflared pointing at a dead port
 
 if (!args.local) {
   tunnel = startTunnel({

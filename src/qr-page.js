@@ -36,9 +36,15 @@ export function createQrPage({ tenant, token = crypto.randomBytes(16).toString("
 <script>
 const TEXT = ${JSON.stringify(STATUS_TEXT).replace(/</g, "\\u003c")};
 let last = ${state.attempt};
-setInterval(async () => {
+const poll = setInterval(async () => {
   try {
-    const s = await (await fetch(${JSON.stringify(root + "/state").replace(/</g, "\\u003c")}, { cache: "no-store" })).json();
+    const r = await fetch(${JSON.stringify(root + "/state").replace(/</g, "\\u003c")}, { cache: "no-store" });
+    if (r.status === 404) {
+      clearInterval(poll);
+      document.getElementById("status").textContent = "Link đã hết hạn. Hãy xin link mới.";
+      return;
+    }
+    const s = await r.json();
     if (s.attempt !== last) { last = s.attempt; document.getElementById("qr").src = ${JSON.stringify(root + "/qr.png?n=").replace(/</g, "\\u003c")} + s.attempt; }
     document.getElementById("status").textContent = (TEXT[s.status] || "") + (s.detail ? " (" + s.detail + ")" : "");
   } catch {}

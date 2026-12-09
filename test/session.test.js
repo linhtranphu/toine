@@ -73,3 +73,10 @@ test("save: dữ liệu sai thì ném trước khi ghi, file cũ còn nguyên, t
   assert.throws(() => saveCredentials(path.join(dir, "new.json"), { ...creds, imei: "" }));
   assert.equal(fs.existsSync(path.join(dir, "new.json")), false);
 });
+
+test("save: ghi file tạm với mode 0o600 rõ ràng", (t) => {
+  const spy = t.mock.method(fs, "writeFileSync");
+  saveCredentials(file, creds);
+  assert.equal(spy.mock.calls[0].arguments[2]?.mode, 0o600);
+  if (process.platform !== "win32") assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+});

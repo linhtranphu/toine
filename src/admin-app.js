@@ -31,6 +31,9 @@ export function loadAdminSettings(dataDir, { local }) {
   const get = (k) => env[k]?.trim();
   const passwordHash = get("ADMIN_PASSWORD_HASH");
   if (!passwordHash) throw new Error(`thiếu ADMIN_PASSWORD_HASH trong ${file}. Chạy: npm run admin -- --set-password`);
+  if (!/^scrypt\$[0-9a-f]{32}\$[0-9a-f]{128}$/.test(passwordHash)) {
+    throw new Error(`ADMIN_PASSWORD_HASH trong ${file} sai dạng (mọi lần đăng nhập sẽ bị báo sai mật khẩu). Đặt lại: npm run admin -- --set-password`);
+  }
   const claudeBin = get("CLAUDE_BIN") || "claude";
   if (local) return { passwordHash, publicUrl: null, tunnelName: null, claudeBin };
   const tunnelName = get("TUNNEL_NAME");

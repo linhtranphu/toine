@@ -46,7 +46,8 @@ test("update: file không có xuống dòng cuối vẫn nối đúng", () => {
 test("update: giá trị hoặc key không hợp lệ → ném, file không đổi, thông báo không lộ giá trị", () => {
   const orig = "A=1\n";
   fs.writeFileSync(file, orig);
-  for (const v of ["a b", "a\nB=evil", "a#b", 'a"b', "a'b", "a\b", "", "x\r"]) {
+  // "a\\b" is a real backslash; "a\b" is a backspace (control character)
+  for (const v of ["a b", "a\nB=evil", "a#b", 'a"b', "a'b", "a\\b", "a\b", "", "x\r"]) {
     assert.throws(() => updateEnvFile(file, { OK: "fine", A: v }), (e) => e.message === "giá trị không hợp lệ cho A" && !e.message.includes(v || "\0"));
     assert.equal(fs.readFileSync(file, "utf8"), orig);
   }
@@ -59,4 +60,10 @@ test("update: quyền 0o600 (trừ win32), không còn file .tmp", () => {
   updateEnvFile(file, { A: "1" });
   if (process.platform !== "win32") assert.equal(fs.statSync(file).mode & 0o777, 0o600);
   assert.equal(fs.existsSync(file + ".tmp"), false);
+});
+
+test("update: dòng có tên trùng thuộc tính của Object.prototype giữ nguyên", () => {
+  fs.writeFileSync(file, "constructor=x\ntoString=y\n");
+  updateEnvFile(file, { A: "1" });
+  assert.equal(fs.readFileSync(file, "utf8"), "constructor=x\ntoString=y\nA=1\n");
 });

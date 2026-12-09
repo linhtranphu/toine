@@ -31,7 +31,7 @@ export function updateEnvFile(path, changes) {
   const out = [];
   for (const line of lines) {
     const key = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/.exec(line)?.[1];
-    if (key === undefined || !(key in changes)) { out.push(line); continue; }
+    if (key === undefined || !Object.hasOwn(changes, key)) { out.push(line); continue; }
     // First occurrence is replaced in place, later duplicates are dropped.
     if (changes[key] !== null && !done.has(key)) out.push(`${key}=${changes[key]}`);
     done.add(key);

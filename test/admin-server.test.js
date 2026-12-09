@@ -22,17 +22,19 @@ const REASONS = ["máy chưa cài Claude Code", "quá 60 giây", "token bị t�
 const SECRETS = [PW, HC, PRO, API, PRO.slice(0, -4), API.slice(0, -4)];
 const seenSids = new Set();
 
-function assertSafe(res) {
+// Referrer-Policy: same-origin on /admin* (no-referrer makes browsers send `Origin: null` on form POSTs); no-referrer on /q/* (the token is in the URL).
+function assertSafe(res, p) {
   for (const h of ["cache-control", "x-content-type-options", "referrer-policy", "content-security-policy"]) assert.ok(res.headers[h], `${h} on ${res.status}`);
   assert.equal(res.headers["cache-control"], "no-store");
   assert.equal(res.headers["x-content-type-options"], "nosniff");
-  assert.equal(res.headers["referrer-policy"], "no-referrer");
+  assert.equal(res.headers["referrer-policy"], /^\/q(\/|$)/.test(p) ? "no-referrer" : "same-origin", p);
   for (const d of ["default-src 'none'", "form-action 'self'", "frame-ancestors 'none'"]) assert.ok(res.headers["content-security-policy"].includes(d), `${d} on ${res.status}`);
   const exposed = res.text + "\n" + (res.headers.location ?? "");
   for (const s of [...SECRETS, ...seenSids]) assert.ok(!exposed.includes(s), "secret leaked");
 }
 
-async function setup(t, { check = async () => ({ ok: true }), wrapSessions = (x) => x } = {}) {
+// relative: the server gets dataDir as a path relative to the cwd, like the default DATA_DIR "tenants".
+async function setup(t, { check = async () => ({ ok: true }), wrapSessions = (x) => x, relative = false } = {}) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "admin-server-"));
   const clock = { t: 1_800_000_000_000 };
   const auth = createAuth({ passwordHash: HASH, now: () => clock.t });
@@ -40,7 +42,10 @@ async function setup(t, { check = async () => ({ ok: true }), wrapSessions = (x)
   const sessions = wrapSessions(createLoginSessions({ startLogin: (args) => new Promise((resolve) => starts.push({ ...args, finish: resolve })) }));
   const checks = [];
   const checkCredential = async (a) => { checks.push(a); return check(a); };
-  const server = createAdminServer({ dataDir, publicUrl: PUBLIC, auth, sessions, checkCredential, claudeBin: "fake-claude" });
+  const server = createAdminServer({
+    dataDir: relative ? path.relative(process.cwd(), dataDir) : dataDir,
+    publicUrl: PUBLIC, auth, sessions, checkCredential, claudeBin: "fake-claude", now: () => clock.t,
+  });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const { port } = server.address();
   t.after(async () => {
@@ -65,7 +70,7 @@ async function setup(t, { check = async () => ({ ok: true }), wrapSessions = (x)
       res.on("data", (d) => (text += d));
       res.on("end", () => {
         const out = { status: res.statusCode, headers: res.headers, text, location: res.headers.location };
-        try { assertSafe(out); resolve(out); } catch (e) { reject(e); }
+        try { assertSafe(out, p); resolve(out); } catch (e) { reject(e); }
       });
     });
     req.on("error", reject);
@@ -130,6 +135,8 @@ test("đăng nhập đúng: cookie đủ 5 thuộc tính, 303 về /admin, vào 
 
 test("sai mật khẩu → bad-login; lần thứ 5 và 6 → locked, kể cả mật khẩu đúng", async (t) => {
   const s = await setup(t);
+  const logged = [];
+  t.mock.method(console, "error", (...a) => logged.push(a.join(" ")));
   for (let i = 1; i <= 4; i++) {
     const res = await s.call("POST", "/admin/login", { form: { password: "sai-mat-khau-" + i } });
     assert.equal(res.location, "/admin?msg=bad-login");
@@ -140,10 +147,13 @@ test("sai mật khẩu → bad-login; lần thứ 5 và 6 → locked, kể cả 
   assert.equal(sixth.location, "/admin?msg=locked");
   assert.equal(sixth.headers["set-cookie"], undefined);
   assert.match((await s.call("GET", "/admin?msg=locked")).text, /15 phút/);
+  assert.deepEqual(logged, ["đăng nhập admin bị khóa 15 phút sau 5 lần sai"]);
 });
 
 test("POST thiếu Origin hoặc Origin lạ → 403 trên mọi route POST, kể cả có cookie; không đổi gì trên đĩa", async (t) => {
   const s = await setup(t);
+  const logged = [];
+  t.mock.method(console, "error", (...a) => logged.push(a.join(" ")));
   const cookie = await s.login();
   addTenant(s.dataDir, "lan", HC);
   const before = snapshot(s.dataDir);
@@ -158,6 +168,31 @@ test("POST thiếu Origin hoặc Origin lạ → 403 trên mọi route POST, k�
   assert.equal(s.checks.length, 0);
   assert.deepEqual(s.sessions.status(), []);
   assert.equal((await s.call("GET", "/admin/state", { cookie })).status, 200, "logout did not run");
+  // one fixed line per minute at most, never the header value
+  assert.deepEqual(logged, ["yêu cầu POST bị từ chối: Origin không khớp PUBLIC_URL"]);
+  s.clock.t += 60_000 - 1;
+  await s.call("POST", "/admin/login", { origin: "https://evil.example", form: FORMS });
+  assert.equal(logged.length, 1);
+  s.clock.t += 1;
+  await s.call("POST", "/admin/login", { origin: "https://evil.example", form: FORMS });
+  assert.deepEqual(logged, ["yêu cầu POST bị từ chối: Origin không khớp PUBLIC_URL", "yêu cầu POST bị từ chối: Origin không khớp PUBLIC_URL"]);
+});
+
+test("Origin đúng PUBLIC_URL → POST được; Referrer-Policy same-origin trên /admin, no-referrer trên /q", async (t) => {
+  const s = await setup(t);
+  const ok = await s.call("POST", "/admin/login", { origin: PUBLIC, form: { password: PW } });
+  assert.equal(ok.status, 303);
+  assert.equal(ok.headers["referrer-policy"], "same-origin");
+  seenSids.add(/^sid=([0-9a-f]+);/.exec(ok.headers["set-cookie"][0])[1]);
+  const cookie = ok.headers["set-cookie"][0].split(";")[0];
+  assert.equal((await s.call("GET", "/admin", { cookie })).headers["referrer-policy"], "same-origin");
+  assert.equal((await s.call("GET", "/admin/state", { cookie })).headers["referrer-policy"], "same-origin");
+  addTenant(s.dataDir, "lan", HC);
+  await s.call("POST", "/admin/tenants/lan/qr", { cookie, form: "" });
+  const { token } = s.sessions.status()[0];
+  for (const p of [`/q/${token}`, `/q/${token}/state`, `/q/${"0".repeat(32)}`]) {
+    assert.equal((await s.call("GET", p)).headers["referrer-policy"], "no-referrer", p);
+  }
 });
 
 test("thêm bot → thư mục và .env có; dashboard liệt kê, không lộ healthcheck URL", async (t) => {
@@ -211,6 +246,7 @@ test("kiểm tra thất bại → không ghi, đúng chỉ số lý do, trang hi
   const s = await setup(t, { check: async () => ({ ok: false, reason }) });
   const cookie = await s.login();
   addTenant(s.dataDir, "lan", HC);
+  fs.mkdirSync(path.join(s.dataDir, "lan", "claude")); // the config dir is created before every check; nothing else may change
   const before = snapshot(s.dataDir);
   for (const [i, r] of REASONS.entries()) {
     reason = r;
@@ -243,8 +279,73 @@ test("kiểm tra ok → ghi đúng loại, xóa loại kia; dashboard chỉ hi�
   assert.equal(env.ANTHROPIC_API_KEY, undefined);
   const page = await s.dashboard(cookie);
   assert.match(page, /Pro …WXYZ/);
-  assert.match(page, /hết hạn khoảng \d{4}-\d\d-\d\d \d\d:\d\d/);
-  assert.match(page, /type="password" name="credential" autocomplete="off"/);
+  assert.match(page, /lưu \d{4}-\d\d-\d\d \d\d:\d\d UTC, hết hạn khoảng \d{4}-\d\d-\d\d \d\d:\d\d UTC/);
+  assert.match(page, /type="password" name="credential" autocomplete="new-password"/);
+});
+
+test("CLAUDE_CONFIG_DIR tuyệt đối, đã tạo, nằm trong thư mục đối tác, kể cả khi dataDir là đường dẫn tương đối", async (t) => {
+  let existed = false;
+  const s = await setup(t, { relative: true, check: async (a) => { existed = fs.statSync(a.configDir, { throwIfNoEntry: false })?.isDirectory(); return { ok: true }; } });
+  const cookie = await s.login();
+  addTenant(s.dataDir, "lan", HC);
+  const res = await s.call("POST", "/admin/tenants/lan/claude", { cookie, form: { credential: PRO } });
+  assert.equal(res.location, "/admin?msg=claude-saved");
+  const { configDir } = s.checks[0];
+  assert.ok(path.isAbsolute(configDir), configDir);
+  assert.equal(existed, true, "created before the check");
+  assert.equal(fs.realpathSync(configDir), fs.realpathSync(path.join(s.dataDir, "lan", "claude")));
+});
+
+test("một lần kiểm tra credential tại một thời điểm: lần thứ hai → check-busy, không chạy; lỗi cũng gỡ cờ", async (t) => {
+  let release;
+  let mode = "hold";
+  const s = await setup(t, { check: () => {
+    if (mode === "throw") { mode = "ok"; throw new Error("boom"); }
+    if (mode === "ok") return { ok: true };
+    return new Promise((r) => { release = r; });
+  } });
+  const logged = captureErrors(t);
+  const cookie = await s.login();
+  addTenant(s.dataDir, "lan", HC);
+  addTenant(s.dataDir, "mai", HC);
+  const first = s.call("POST", "/admin/tenants/lan/claude", { cookie, form: { credential: PRO } });
+  while (s.checks.length === 0) await new Promise((r) => setImmediate(r));
+  const second = await s.call("POST", "/admin/tenants/mai/claude", { cookie, form: { credential: API } });
+  assert.equal(second.location, "/admin?msg=check-busy");
+  assert.equal(s.checks.length, 1);
+  assert.match(await s.dashboard(cookie, "?msg=check-busy"), /Đang kiểm tra một thông tin khác, thử lại sau/);
+  release({ ok: true });
+  assert.equal((await first).location, "/admin?msg=claude-saved");
+  mode = "throw";
+  assert.equal((await s.call("POST", "/admin/tenants/mai/claude", { cookie, form: { credential: API } })).status, 500);
+  assert.equal((await s.call("POST", "/admin/tenants/mai/claude", { cookie, form: { credential: API } })).location, "/admin?msg=claude-saved");
+  assert.deepEqual(logged, ["Error: boom"]);
+});
+
+test("link hết hạn chưa từng mở → 'Link hết hạn'; đã có tên → 'Đã hủy'", async (t) => {
+  let fake = [];
+  const s = await setup(t, { wrapSessions: (real) => ({ ...real, status: () => fake }) });
+  const cookie = await s.login();
+  for (const n of ["a", "b", "c", "d"]) addTenant(s.dataDir, n, HC);
+  fake = [
+    { tenant: "a", state: "declined", displayName: "", token: null },
+    { tenant: "b", state: "error", displayName: "", token: null },
+    { tenant: "c", state: "declined", displayName: "Lan", token: null },
+    { tenant: "d", state: "error", displayName: "", token: "f".repeat(32) },
+  ];
+  const page = await s.dashboard(cookie);
+  const cell = (n) => new RegExp(`<tr><td>${n}</td>(?:<td>.*?</td>){2}<td>(.*?)(?:<br>|</td>)`, "s").exec(page)[1];
+  assert.equal(cell("a"), "Link hết hạn");
+  assert.equal(cell("b"), "Link hết hạn");
+  assert.equal(cell("c"), "Đã hủy");
+  assert.equal(cell("d"), "Lỗi");
+});
+
+test("thông báo confirmed không nói đã lưu khi chưa lưu", async (t) => {
+  const s = await setup(t);
+  const page = (await s.call("GET", "/admin?msg=confirmed")).text;
+  assert.match(page, /Đã xác nhận — xem cột đăng nhập QR để biết kết quả\./);
+  assert.ok(!page.includes("Đã lưu phiên Zalo"));
 });
 
 test("credential cho bot không tồn tại hoặc tên lạ → 404, không kiểm tra", async (t) => {
@@ -264,7 +365,7 @@ test("credential cho bot không tồn tại hoặc tên lạ → 404, không ki�
   assert.equal(snapshot(s.dataDir), before);
 });
 
-test("QR: tạo link, mở link bắt đầu đăng nhập một lần, sai token 404, tạo lần hai qr-busy", async (t) => {
+test("QR: trang HTML không bắt đầu đăng nhập (xem trước link), /state bắt đầu một lần, sai token 404, tạo lần hai qr-busy", async (t) => {
   const s = await setup(t);
   const cookie = await s.login();
   addTenant(s.dataDir, "lan", HC);
@@ -274,11 +375,12 @@ test("QR: tạo link, mở link bắt đầu đăng nhập một lần, sai toke
   assert.ok((await s.dashboard(cookie)).includes(`${PUBLIC}/q/${token}`));
   assert.equal(s.starts.length, 0);
 
-  const qr = await s.call("GET", `/q/${token}`);
-  assert.equal(qr.status, 200);
+  for (let i = 0; i < 3; i++) assert.equal((await s.call("GET", `/q/${token}`)).status, 200);
+  assert.equal(s.starts.length, 0, "a link preview must not start the login");
+  assert.equal(s.sessions.status()[0].state, "pending");
+  assert.equal((await s.call("GET", `/q/${token}/state?x=1`)).status, 200);
   assert.equal(s.starts.length, 1);
   assert.equal(s.starts[0].tenant, "lan");
-  assert.equal((await s.call("GET", `/q/${token}/state?x=1`)).status, 200);
   assert.equal((await s.call("GET", `/q/${token}/qr.png`)).status, 404);
   assert.equal(s.starts.length, 1);
 
@@ -291,6 +393,16 @@ test("QR: tạo link, mở link bắt đầu đăng nhập một lần, sai toke
   assert.equal((await s.call("POST", "/admin/tenants/lan/qr", { cookie, form: "" })).location, "/admin?msg=qr-busy");
 });
 
+test("QR: qr.png cũng bắt đầu đăng nhập", async (t) => {
+  const s = await setup(t);
+  const cookie = await s.login();
+  addTenant(s.dataDir, "lan", HC);
+  await s.call("POST", "/admin/tenants/lan/qr", { cookie, form: "" });
+  const { token } = s.sessions.status()[0];
+  assert.equal((await s.call("GET", `/q/${token}/qr.png?n=0`)).status, 404); // no QR yet
+  assert.equal(s.starts.length, 1);
+});
+
 test("xác nhận: không có gì → nothing-to-confirm; lưu → confirmed rồi pm2 restart; hủy → cancelled", async (t) => {
   const s = await setup(t);
   const cookie = await s.login();
@@ -301,7 +413,7 @@ test("xác nhận: không có gì → nothing-to-confirm; lưu → confirmed r�
   for (const name of ["lan", "mai"]) {
     await s.call("POST", `/admin/tenants/${name}/qr`, { cookie, form: "" });
     const { token } = s.sessions.status().find((x) => x.tenant === name);
-    await s.call("GET", `/q/${token}`);
+    await s.call("GET", `/q/${token}/state`);
   }
   const [lan, mai] = s.starts;
   const lanAnswer = lan.confirm("Cô <b>Lan</b>");
@@ -446,6 +558,7 @@ test("request HTTP hỏng → 400 kèm header bảo mật", async (t) => {
 });
 
 test("publicUrl là hàm: origin được tính lại ở mỗi request", async (t) => {
+  captureErrors(t); // the 403s log one line
   let url = "https://truoc.example.test";
   const sessions = createLoginSessions({ startLogin: () => new Promise(() => {}) });
   const server = createAdminServer({

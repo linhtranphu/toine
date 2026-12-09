@@ -99,3 +99,15 @@ test("loadAdminSettings: TUNNEL_NAME hợp lệ / không hợp lệ", (t) => {
     assert.throws(() => loadAdminSettings(d, { local: false }), /TUNNEL_NAME không hợp lệ/, bad);
   }
 });
+
+test("loadAdminSettings: ADMIN_PASSWORD_HASH sai dạng → lỗi chỉ lệnh --set-password, không lộ giá trị", (t) => {
+  const d = tmp(t);
+  const good = FULL.ADMIN_PASSWORD_HASH;
+  for (const bad of ["mat-khau-thuong", good.slice(0, -1), good + "0", good.toUpperCase(), good.replace("scrypt$", "bcrypt$")]) {
+    write(d, { ADMIN_PASSWORD_HASH: bad });
+    assert.throws(() => loadAdminSettings(d, { local: true }), (e) =>
+      /ADMIN_PASSWORD_HASH/.test(e.message) && e.message.includes("npm run admin -- --set-password") && !e.message.includes(bad), bad);
+  }
+  write(d, { ADMIN_PASSWORD_HASH: good });
+  assert.equal(loadAdminSettings(d, { local: true }).passwordHash, good);
+});

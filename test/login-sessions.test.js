@@ -180,3 +180,26 @@ test("stop() xoá mọi timer; timer được unref", () => {
   s.stop();
   assert.equal(live.size, 0);
 });
+
+test("đang running (chưa confirming) mà hết 30 phút → error, tạo được link mới; kết thúc muộn không hồi sinh", async (t) => {
+  const token = sessions.create("lan");
+  sessions.open(token);
+  t.mock.timers.tick(30 * MIN);
+  assert.deepEqual(stateOf("lan"), { tenant: "lan", state: "error", displayName: "", token: null });
+  const token2 = sessions.create("lan");
+  calls[0].finish("saved"); // late settlement of the first login
+  await flush();
+  assert.deepEqual(stateOf("lan"), { tenant: "lan", state: "pending", displayName: "", token: token2 });
+  assert.equal(sessions.open(token), null);
+});
+
+test("open(token, { start: false }) trả trang nhưng không bắt đầu đăng nhập", () => {
+  const token = sessions.create("lan");
+  const page = sessions.open(token, { start: false });
+  assert.ok(page);
+  assert.equal(calls.length, 0);
+  assert.equal(stateOf("lan").state, "pending");
+  assert.equal(sessions.open(token), page);
+  assert.equal(calls.length, 1);
+  assert.equal(sessions.open("0".repeat(32), { start: false }), null);
+});

@@ -51,6 +51,6 @@ export async function qrLogin({ zalo, qrPath, credentialsPath, page, confirm, ma
     page.setStatus("declined");
     return "error";
   } finally {
-    fs.rmSync(qrPath, { force: true });
+    try { fs.rmSync(qrPath, { force: true }); } catch (e) { console.error(describeError(e)); } // must not replace the result
   }
 }

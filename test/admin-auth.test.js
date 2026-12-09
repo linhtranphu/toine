@@ -82,18 +82,21 @@ test("4 failures then success resets the counter", () => {
   assert.equal(auth.login(PW).ok, true);
 });
 
-test("5 failures lock for 15 minutes; correct password refused while locked", () => {
+test("5 failures lock for 15 minutes; correct password refused while locked", (t) => {
+  const err = t.mock.method(console, "error", () => {});
   const { auth, clock } = setup();
   fail(auth, 4);
   assert.deepEqual(auth.login("sai-mat-khau-xxx"), { ok: false, locked: true });
   assert.deepEqual(auth.login(PW), { ok: false, locked: true });
+  assert.deepEqual(err.mock.calls.map((c) => c.arguments), [["đăng nhập admin bị khóa 15 phút sau 5 lần sai"]]);
   clock.t += 15 * MIN - 1;
   assert.deepEqual(auth.login(PW), { ok: false, locked: true });
   clock.t += 1;
   assert.equal(auth.login(PW).ok, true);
 });
 
-test("failures during the lock do not move its end; counter restarts from zero after", () => {
+test("failures during the lock do not move its end; counter restarts from zero after", (t) => {
+  const err = t.mock.method(console, "error", () => {});
   const { auth, clock } = setup();
   fail(auth, 5);
   clock.t += 10 * MIN;
@@ -101,4 +104,5 @@ test("failures during the lock do not move its end; counter restarts from zero a
   clock.t += 5 * MIN;
   fail(auth, 4); // lock is over: 4 fresh failures, not locked yet
   assert.equal(auth.login(PW).ok, true);
+  assert.equal(err.mock.callCount(), 1, "one line per lock, not per refused attempt");
 });

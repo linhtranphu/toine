@@ -44,7 +44,8 @@ export function listTenants(dataDir) {
 }
 
 export function addTenant(dataDir, name, healthcheckUrl) {
-  if (!isTenantName(name)) throw new Error("tên không hợp lệ");
+  // "-x", "all" and "admin" would turn the displayed `pm2 restart <name>` into a flag or another process
+  if (!isTenantName(name) || name.startsWith("-") || ["all", "admin"].includes(name.toLowerCase())) throw new Error("tên không hợp lệ");
   const badUrl = () => new Error("HEALTHCHECK_URL phải là URL https");
   if (typeof healthcheckUrl !== "string" || !healthcheckUrl.startsWith("https://")) throw badUrl();
   const dir = path.join(dataDir, name);

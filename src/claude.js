@@ -35,6 +35,9 @@ export function askClaudeCode({ bin = "claude", token, configDir, input, timeout
       childEnv.CLAUDE_CONFIG_DIR = configDir;
       const child = spawn(bin, ["-p", "--tools", "", "--no-session-persistence"], { cwd, env: childEnv, shell: false, stdio: ["pipe", "pipe", "pipe"] });
       let out = "";
+      let exited = false;
+      child.on("exit", () => (exited = true));
+      child.stdout.setEncoding("utf8"); // a multi-byte character split across chunks stays whole
       child.stdout.on("data", (d) => (out += d));
       child.stderr.on("data", () => {}); // drained, never read
       child.stdin.on("error", () => {}); // EPIPE if the child dies early; the exit path reports it
@@ -42,6 +45,7 @@ export function askClaudeCode({ bin = "claude", token, configDir, input, timeout
       child.on("close", (code) => finish(code === 0 ? null : fail("REJECTED", "Claude Code bị từ chối"), out.trim()));
       timer = setTimeout(() => {
         try { child.kill(); } catch {}
+        setTimeout(() => { if (!exited) try { child.kill("SIGKILL"); } catch {} }, 2000).unref?.();
         finish(fail("TIMEOUT", "Claude Code không phản hồi kịp"));
       }, timeoutMs);
       child.stdin.end(input);
@@ -51,7 +55,7 @@ export function askClaudeCode({ bin = "claude", token, configDir, input, timeout
   });
 }
 
-const makeClientDefault = (apiKey) => new Anthropic({ apiKey, maxRetries: 0, timeout: 60000 });
+export const makeClientDefault = (apiKey) => new Anthropic({ apiKey, baseURL: "https://api.anthropic.com", maxRetries: 0, timeout: 60000 }); // pinned: ANTHROPIC_BASE_URL in the env must not redirect a pasted key
 
 export async function checkCredential({ kind, value, bin, configDir, deps = {} }) {
   const ask = deps.askClaudeCode ?? askClaudeCode;

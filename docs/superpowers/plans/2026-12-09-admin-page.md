@@ -17,7 +17,7 @@
 - Tenant name regex is the existing one, `/^[a-z0-9_-]+$/i`, plus a length cap of 64. Every tenant name taken from a URL or form is validated against it before touching the filesystem.
 - `DATA_DIR` default `tenants` (relative to cwd), same as `src/config.js`. Admin settings live in `<DATA_DIR>/admin.env`: `ADMIN_PASSWORD_HASH`, `TUNNEL_NAME`, `PUBLIC_URL`, optional `CLAUDE_BIN` (default `claude`).
 - Every file holding a secret is written atomically (tmp file + rename) with mode `0o600`; directories `0o700`.
-- Every HTTP response carries `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and a `Content-Security-Policy` at least as strict as the one in `src/qr-page.js`.
+- Every HTTP response carries `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, `Referrer-Policy` (`no-referrer` on `/q/*`, because the QR token is in that URL; `same-origin` on `/admin*`, because under `no-referrer` browsers send `Origin: null` on form POSTs and the Origin check would refuse every admin form) and a `Content-Security-Policy` at least as strict as the one in `src/qr-page.js`.
 - All user-visible text is Vietnamese. Every value interpolated into HTML goes through an escape function; nothing from a request is reflected except through fixed message codes.
 - Fixed numbers from the spec: password minimum 12 characters; session 12 hours; lockout 15 minutes after 5 consecutive failures (global); QR link lives 30 minutes, or 1 minute after the login finishes; account confirmation times out after 5 minutes (= cancel); Claude check timeout 60 seconds.
 - The admin page never returns stored secrets: no message content, no Zalo cookie, no stored key/token beyond its last 4 characters, no healthcheck URL.

@@ -1,4 +1,5 @@
 // Internet-facing admin page (behind a Cloudflare tunnel). Every request is hostile: nothing from a request is reflected except through fixed message codes.
+import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { isTenantName } from "./config.js";
@@ -16,12 +17,13 @@ const MESSAGES = {
   "bad-prefix": "Không nhận ra thông tin Claude: token Pro bắt đầu bằng sk-ant-oat, API key bắt đầu bằng sk-ant-api.",
   ...Object.fromEntries(REASONS.map((r, i) => [`check-failed-${i}`, `Kiểm tra thất bại: ${r}`])),
   "check-failed": "Kiểm tra thất bại.",
+  "check-busy": "Đang kiểm tra một thông tin khác, thử lại sau",
   "claude-saved": "Đã lưu thông tin Claude.",
   "claude-save-failed": "Không lưu được thông tin Claude.",
   "qr-created": "Đã tạo link QR.",
   "qr-busy": "Bot này đang có một lần đăng nhập chưa xong.",
   "qr-failed": "Không tạo được link QR. Xem log của máy chủ.",
-  confirmed: "Đã lưu phiên Zalo.",
+  confirmed: "Đã xác nhận — xem cột đăng nhập QR để biết kết quả.",
   cancelled: "Đã hủy đăng nhập.",
   "nothing-to-confirm": "Không có đăng nhập nào đang chờ xác nhận.",
 };
@@ -39,13 +41,16 @@ const CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-i
 // addTenant / sessions.create errors that are expected outcomes, not faults: shown to the admin, not logged.
 const ADD_INVALID = ["tên không hợp lệ", "HEALTHCHECK_URL phải là URL https", "đã có đối tác này"];
 const BUSY = "đang có một lần đăng nhập cho đối tác này";
-const HEADERS = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Content-Security-Policy": CSP };
+// same-origin, not no-referrer: under no-referrer browsers send `Origin: null` on form POSTs and every form is refused.
+// /q/* responses use no-referrer (the token is in the URL): qr-page.js sets its own headers, NO_REFERRER covers our 404.
+const HEADERS = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "same-origin", "Content-Security-Policy": CSP };
+const NO_REFERRER = { "Referrer-Policy": "no-referrer" };
 const HTML = { "Content-Type": "text/html; charset=utf-8" };
 const COOKIE = "HttpOnly; Secure; SameSite=Strict; Path=/admin";
 
 const esc = (s) =>
   String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-const time = (d) => (d ? d.toISOString().slice(0, 16).replace("T", " ") : "không rõ");
+const time = (d) => (d ? d.toISOString().slice(0, 16).replace("T", " ") + " UTC" : "không rõ");
 
 const send = (res, code, extra = {}, body = "") => {
   res.writeHead(code, { ...HEADERS, ...extra });
@@ -103,10 +108,13 @@ ${notice(msg)}<form method="post" action="/admin/login">
 <label>Mật khẩu <input type="password" name="password" autocomplete="current-password" required autofocus></label>
 <button>Đăng nhập</button></form>`);
 
-export function createAdminServer({ dataDir, publicUrl, auth, sessions, checkCredential, claudeBin = "claude" }) {
+export function createAdminServer({ dataDir, publicUrl, auth, sessions, checkCredential, claudeBin = "claude", now = Date.now }) {
   // publicUrl may be a function: with --local the port is known only after listen.
   const base = () => (typeof publicUrl === "function" ? publicUrl() : publicUrl);
   const linkBase = () => base().replace(/\/+$/, "");
+
+  let checking = false; // one credential check at a time for the whole server
+  let lastOriginLog = -Infinity;
 
   // Percent-decoded, validated name of an existing tenant, or null.
   const tenantFrom = (segment) => {
@@ -122,7 +130,8 @@ export function createAdminServer({ dataDir, publicUrl, auth, sessions, checkCre
     const claude = c
       ? `${c.kind === "pro" ? "Pro" : "API key"} …${esc(c.last4)}, lưu ${time(c.savedAt)}${c.expiresAt ? `, hết hạn khoảng ${time(c.expiresAt)}` : ""}`
       : "chưa có";
-    let login = s ? esc(STATE_TEXT[s.state] ?? "") : "";
+    const expired = (s?.state === "declined" || s?.state === "error") && !s.token && !s.displayName; // never opened
+    let login = s ? esc(expired ? "Link hết hạn" : STATE_TEXT[s.state] ?? "") : "";
     if (s?.token) {
       const link = `${linkBase()}/q/${s.token}`;
       login += `<br>Link: <a href="${esc(link)}">${esc(link)}</a>`;
@@ -133,7 +142,7 @@ export function createAdminServer({ dataDir, publicUrl, auth, sessions, checkCre
     }
     if (s?.state === "saved") login += `<br>Chạy: <code>pm2 restart ${n}</code>`;
     return `<tr><td>${n}</td><td>${t.hasSession ? `có (${time(t.sessionSavedAt)})` : "chưa"}</td><td>${claude}</td><td>${login}</td><td>
-<form method="post" action="${action("claude")}"><input type="password" name="credential" autocomplete="off" placeholder="sk-ant-oat… hoặc sk-ant-api…" required> <button>Lưu Claude</button></form>
+<form method="post" action="${action("claude")}"><input type="password" name="credential" autocomplete="new-password" placeholder="sk-ant-oat… hoặc sk-ant-api…" required> <button>Lưu Claude</button></form>
 <form method="post" action="${action("qr")}"><button>Tạo link QR</button></form></td></tr>`;
   };
 
@@ -195,7 +204,17 @@ setInterval(async () => {
       const value = field("credential");
       const kind = credentialKind(value);
       if (!kind) return redirect(res, "bad-prefix");
-      const r = await checkCredential({ kind, value, bin: claudeBin, configDir: path.join(dataDir, name, "claude") });
+      if (checking) return redirect(res, "check-busy");
+      // absolute: the check runs with a temp cwd, where a relative CLAUDE_CONFIG_DIR would land
+      const configDir = path.resolve(dataDir, name, "claude");
+      let r;
+      checking = true;
+      try {
+        fs.mkdirSync(configDir, { recursive: true, mode: 0o700 });
+        r = await checkCredential({ kind, value, bin: claudeBin, configDir });
+      } finally {
+        checking = false;
+      }
       if (!r?.ok) {
         const i = REASONS.indexOf(r?.reason);
         return redirect(res, i < 0 ? "check-failed" : `check-failed-${i}`);
@@ -222,8 +241,16 @@ setInterval(async () => {
 
   async function handle(req, res) {
     const [p, query = ""] = (req.url ?? "").split(/\?(.*)/s);
+    const isQ = /^\/q(\/|$)/.test(p);
+    if (isQ && req.method !== "GET") return send(res, 404, NO_REFERRER);
     if (req.method === "POST") {
-      if (req.headers.origin !== new URL(base()).origin) return send(res, 403); // before any other work
+      if (req.headers.origin !== new URL(base()).origin) { // before any other work
+        if (now() - lastOriginLog >= 60_000) { // at most one line a minute: refused requests must not flood the log
+          lastOriginLog = now();
+          console.error("yêu cầu POST bị từ chối: Origin không khớp PUBLIC_URL");
+        }
+        return send(res, 403);
+      }
       return post(req, res, p);
     }
     if (req.method !== "GET") return send(res, 404);
@@ -237,9 +264,10 @@ setInterval(async () => {
       return send(res, 200, { "Content-Type": "application/json" }, body);
     }
     const q = /^\/q\/([^/]+)(\/qr\.png|\/state)?$/.exec(p);
-    const qrPage = q && sessions.open(q[1]);
+    // only the page's own requests (/state, /qr.png) start the login: a chat link preview fetches the HTML only
+    const qrPage = q && sessions.open(q[1], { start: q[2] !== undefined });
     if (qrPage) return qrPage.handle(req, res, p.slice(2));
-    send(res, 404);
+    send(res, 404, isQ ? NO_REFERRER : {});
   }
 
   const server = http.createServer((req, res) => {

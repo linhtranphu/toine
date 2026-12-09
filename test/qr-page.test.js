@@ -1,6 +1,7 @@
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
+import vm from "node:vm";
 import { createQrPage } from "../src/qr-page.js";
 
 let page, base;
@@ -147,4 +148,30 @@ test("basePath: HTML dùng /q/<token>/..., handle phục vụ 3 đường dẫn 
     srv.closeAllConnections();
     await new Promise((r) => srv.close(r));
   }
+});
+
+test("script: /state trả 404 (link hết hạn) → báo hết hạn và ngừng poll", async () => {
+  const html = await (await fetch(`${base}/tok123`)).text();
+  const code = /<script>([\s\S]*)<\/script>/.exec(html)[1];
+  const els = { status: { textContent: "" }, qr: { src: "" } };
+  let tick = null, cleared = null;
+  const run = (status) => {
+    tick = null;
+    vm.runInNewContext(code, {
+      document: { getElementById: (id) => els[id] },
+      fetch: async (url) => ({ status, json: async () => (status === 200 ? { status: "scanned", detail: "", attempt: 0 } : assert.fail("json on 404")) }),
+      setInterval: (fn) => { tick = fn; return 42; },
+      clearInterval: (id) => { cleared = id; },
+    });
+  };
+  run(200);
+  await tick();
+  assert.equal(els.status.textContent, "Đã quét. Hãy xác nhận trên điện thoại.");
+  assert.equal(cleared, null);
+  run(404);
+  await tick();
+  assert.equal(els.status.textContent, "Link đã hết hạn. Hãy xin link mới.");
+  assert.equal(cleared, 42);
+  // the 404 the script relies on: an unknown or expired token's /state
+  assert.equal((await fetch(`${base}/tok124/state`)).status, 404);
 });

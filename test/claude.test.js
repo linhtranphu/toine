@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import fs from "node:fs";
-import { credentialKind, askClaudeCode, checkCredential } from "../src/claude.js";
+import { credentialKind, askClaudeCode, checkCredential, makeClientDefault } from "../src/claude.js";
 
 const TOKEN = "sk-ant-oat01-SECRETSECRETSECRETSECRET";
 const INPUT = "nội dung bí mật của người dùng";
@@ -19,7 +19,8 @@ function fakeSpawn(behave) {
     child.stdinText = "";
     child.stdin.on("data", (d) => (child.stdinText += d));
     child.killed = false;
-    child.kill = () => { child.killed = true; };
+    child.signals = [];
+    child.kill = (sig = "SIGTERM") => { child.killed = true; child.signals.push(sig); };
     calls.push({ bin, args, opts, child, cwdExistedAtSpawn: fs.existsSync(opts.cwd) });
     setImmediate(() => behave(child));
     return child;
@@ -91,6 +92,45 @@ test("askClaudeCode: no exit before timeoutMs -> TIMEOUT and kill", async (t) =>
   await assert.rejects(p, { code: "TIMEOUT" });
   assert.equal(calls[0].child.killed, true);
   assert.ok(!fs.existsSync(calls[0].opts.cwd));
+});
+
+test("askClaudeCode: hết giờ mà con không thoát → SIGKILL sau 2 giây", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { spawn, calls } = fakeSpawn(() => {});
+  const p = ask(spawn, { timeoutMs: 1000 });
+  p.catch(() => {});
+  t.mock.timers.tick(1000);
+  assert.deepEqual(calls[0].child.signals, ["SIGTERM"]);
+  t.mock.timers.tick(1999);
+  assert.deepEqual(calls[0].child.signals, ["SIGTERM"]);
+  t.mock.timers.tick(1);
+  assert.deepEqual(calls[0].child.signals, ["SIGTERM", "SIGKILL"]);
+  await assert.rejects(p, { code: "TIMEOUT" });
+});
+
+test("askClaudeCode: hết giờ, con thoát sau SIGTERM → không SIGKILL", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { spawn, calls } = fakeSpawn(() => {});
+  const p = ask(spawn, { timeoutMs: 1000 });
+  p.catch(() => {});
+  t.mock.timers.tick(1000);
+  calls[0].child.emit("exit", null, "SIGTERM");
+  t.mock.timers.tick(5000);
+  assert.deepEqual(calls[0].child.signals, ["SIGTERM"]);
+  await assert.rejects(p, { code: "TIMEOUT" });
+});
+
+test("askClaudeCode: chữ tiếng Việt bị cắt giữa hai chunk vẫn đúng", async () => {
+  const bytes = Buffer.from("Được rồi");
+  const { spawn } = fakeSpawn((c) => { c.stdout.write(bytes.subarray(0, 1)); c.stdout.write(bytes.subarray(1)); c.emit("close", 0); });
+  assert.equal(await ask(spawn), "Được rồi");
+});
+
+test("client mặc định gửi tới api.anthropic.com dù ANTHROPIC_BASE_URL trỏ nơi khác", (t) => {
+  const old = process.env.ANTHROPIC_BASE_URL;
+  process.env.ANTHROPIC_BASE_URL = "https://evil.example";
+  t.after(() => { if (old === undefined) delete process.env.ANTHROPIC_BASE_URL; else process.env.ANTHROPIC_BASE_URL = old; });
+  assert.equal(makeClientDefault("sk-ant-api03-x").baseURL, "https://api.anthropic.com");
 });
 
 const failClient = (e) => ({ models: { list: async () => { throw e; } } });

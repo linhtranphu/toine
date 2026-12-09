@@ -103,3 +103,18 @@ test("write functions: tên lạ/không có → lỗi, không tạo gì", () => 
   assert.deepEqual(fs.readdirSync(dir), []);
   assert.ok(!fs.existsSync(path.join(path.dirname(dir), ".env")));
 });
+
+test("addTenant: tên bắt đầu bằng -, all, admin → tên không hợp lệ; tên có - ở giữa vẫn được", () => {
+  for (const n of ["-x", "--help", "all", "admin", "ALL", "Admin"]) {
+    assert.throws(() => addTenant(dir, n, "https://x.y"), { message: "tên không hợp lệ" }, n);
+  }
+  assert.deepEqual(fs.readdirSync(dir), []);
+  addTenant(dir, "a-b", "https://x.y");
+  addTenant(dir, "admin2", "https://x.y");
+  assert.deepEqual(listTenants(dir).map((t) => t.name), ["a-b", "admin2"]);
+});
+
+test("đối tác cũ tên all/-x vẫn được liệt kê (chỉ chặn khi thêm mới)", () => {
+  for (const n of ["all", "-x"]) mk(n);
+  assert.deepEqual(listTenants(dir).map((t) => t.name), ["-x", "all"]);
+});

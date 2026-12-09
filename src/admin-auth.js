@@ -38,6 +38,7 @@ export function createAuth({ passwordHash, now = Date.now }) {
       if (++fails >= MAX_FAILS) {
         fails = 0;
         lockedUntil = now() + LOCK_MS;
+        console.error("đăng nhập admin bị khóa 15 phút sau 5 lần sai");
         return { ok: false, locked: true };
       }
       return { ok: false, locked: false };

@@ -12,7 +12,7 @@ export function startTunnel({ name, port, spawn = nodeSpawn, onExit }) {
     onExit(reason);
   };
   const child = spawn("cloudflared", ["tunnel", "run", "--url", `http://127.0.0.1:${port}`, name], { shell: false, stdio: "ignore" });
-  child.on("error", (e) => end(e.code === "ENOENT" ? "chưa cài cloudflared" : `không chạy được cloudflared (${e.code ?? "lỗi"})`));
+  child.on("error", (e) => end(e.code === "ENOENT" ? "chưa cài cloudflared — cài bằng: pkg install cloudflared" : `không chạy được cloudflared (${e.code ?? "lỗi"})`));
   child.on("exit", (code, signal) => end(`cloudflared đã thoát (${code === null ? `tín hiệu ${signal}` : `mã ${code}`})`));
   return { stop() { active = false; child.kill(); } };
 }

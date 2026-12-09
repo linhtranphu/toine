@@ -27,7 +27,7 @@ test("ENOENT → chưa cài cloudflared; mã thoát → báo mã; chỉ báo m�
   startTunnel({ name: "t", port: 1, spawn: f.spawn, onExit: (r) => reasons.push(r) });
   f.child.emit("error", Object.assign(new Error("x"), { code: "ENOENT" }));
   f.child.emit("exit", 1);
-  assert.deepEqual(reasons, ["chưa cài cloudflared"]);
+  assert.deepEqual(reasons, ["chưa cài cloudflared — cài bằng: pkg install cloudflared"]);
 
   const g = fake();
   const r2 = [];

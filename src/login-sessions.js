@@ -25,6 +25,7 @@ export function createLoginSessions({ startLogin, now = Date.now, setTimer = set
     s.token = null;
     if (s.resolve) { s.resolve(false); s.state = "declined"; }
     else if (s.state === "pending") s.state = "declined"; // link never opened: nothing runs, so the tenant may retry
+    else if (s.state === "running") s.state = "error"; // still logging in with no link left: free the tenant for a new link
   };
   const keepFor = (s, ms) => {
     cancel(s.expireTimer);
@@ -62,7 +63,8 @@ export function createLoginSessions({ startLogin, now = Date.now, setTimer = set
       return token;
     },
 
-    open(token) {
+    // start: false serves the page without starting the login (the HTML route: a link preview must not burn QR attempts).
+    open(token, { start = true } = {}) {
       if (typeof token !== "string") return null;
       const buf = Buffer.from(token);
       let found = null;
@@ -72,7 +74,7 @@ export function createLoginSessions({ startLogin, now = Date.now, setTimer = set
         if (own.length === buf.length && crypto.timingSafeEqual(own, buf)) found = s;
       }
       if (!found || now() >= found.expiresAt) return null;
-      if (found.state === "pending") {
+      if (start && found.state === "pending") {
         found.state = "running";
         const { tenant, page } = found;
         new Promise((r) => r(startLogin({ tenant, page, confirm: confirmFor(found) })))

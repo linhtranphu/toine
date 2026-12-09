@@ -37,7 +37,7 @@ export function saveCredentials(path, creds) {
   validate(creds, path);
   const { cookie, imei, userAgent } = creds;
   const tmp = `${path}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify({ cookie, imei, userAgent }));
+  fs.writeFileSync(tmp, JSON.stringify({ cookie, imei, userAgent }), { mode: 0o600 });
   fs.renameSync(tmp, path);
 }
 
