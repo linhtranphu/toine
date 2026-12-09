@@ -115,6 +115,8 @@ Lưu ý cho đối tác: mở đường dẫn trên máy tính rồi quét bằn
 
 ### Trang admin (công khai qua Cloudflare)
 
+Làm rõ của người dùng (2026-12-09): mỗi vendor quét QR Zalo để cấp quyền cho bot đọc tin nhắn; admin xem được có những bot nào và cấu hình token Claude cho từng bot.
+
 Quyết định của người dùng (2026-12-04): bot chạy trên máy riêng; có một trang admin để quản trị đối tác; trang admin mở ra internet; chỉ admin được nhập API key Claude; đối tác chỉ quét QR.
 
 **Các hướng đã cân nhắc**
@@ -144,11 +146,25 @@ Quyết định của người dùng (2026-12-04): bot chạy trên máy riêng;
 
 **Trang admin làm được**
 
-- Danh sách đối tác (thư mục con của `DATA_DIR`): tên, có phiên Zalo chưa và lưu lúc nào, có API key chưa (chỉ 4 ký tự cuối).
+- Danh sách đối tác (thư mục con của `DATA_DIR`): tên, có phiên Zalo chưa và lưu lúc nào, thông tin Claude: loại (Pro/API), 4 ký tự cuối, ngày lưu; với token Pro thêm ngày hết hạn ước tính (ngày lưu + 1 năm).
 - Thêm đối tác: tên (theo regex tên hiện có) + `HEALTHCHECK_URL` → tạo thư mục và `.env`.
-- "Tạo link QR" cho một đối tác: sinh token, hiện link `/q/<token>` để gửi đối tác. QR chỉ bắt đầu sinh khi trang QR được mở lần đầu; link hết hạn sau 30 phút hoặc khi đăng nhập xong/hủy. Mỗi đối tác tối đa một lần đăng nhập đang chạy.
+- "Tạo link QR" cho một đối tác: sinh token, hiện link `/q/<token>` để gửi đối tác. QR chỉ bắt đầu sinh khi trang QR được mở lần đầu; link hết hạn sau 30 phút, hoặc 1 phút sau khi đăng nhập xong/hủy (để trang QR kịp hiện kết quả). Mỗi đối tác tối đa một lần đăng nhập đang chạy.
 - Xác nhận tài khoản: khi đối tác quét xong, admin thấy tên hiển thị (đã lọc ký tự điều khiển) và bấm "Lưu phiên" hoặc "Hủy"; không bấm trong 5 phút = hủy. Thay cho câu hỏi y/n ở terminal.
-- Nhập API key Claude cho một đối tác: kiểm tra bằng một lời gọi liệt kê model tới Claude API (SDK `@anthropic-ai/sdk`), đúng thì ghi `ANTHROPIC_API_KEY` vào `.env` của đối tác đó (ghi nguyên tử). Giai đoạn này chỉ lưu, chưa dùng.
+- Nhập thông tin Claude cho một đối tác — một ô, nhận một trong hai loại, phân biệt theo tiền tố; loại khác bị từ chối:
+  - `sk-ant-oat…` — token gói Pro, lấy bằng `claude setup-token` trên máy đã đăng nhập tài khoản Pro đó (sống 1 năm, không tự gia hạn). Ghi vào `.env` của đối tác là `CLAUDE_CODE_OAUTH_TOKEN`.
+  - `sk-ant-api…` — API key Console. Ghi là `ANTHROPIC_API_KEY`.
+  - Mỗi đối tác chỉ giữ một loại: ghi loại này thì xóa dòng loại kia (nếu còn cả hai, `claude -p` ưu tiên API key).
+  - Kiểm tra trước khi ghi, sai thì không ghi và hiện lý do (bị từ chối / chưa cài Claude Code / quá 60 giây): token Pro → chạy thử một lần `claude -p` theo cách gọi bên dưới; API key → một lời gọi liệt kê model (SDK `@anthropic-ai/sdk`).
+  - Ghi nguyên tử. Giai đoạn này chỉ kiểm tra và lưu; việc hỏi Claude khi được tag thuộc giai đoạn 2.
+
+**Cách gọi Claude Code bằng token Pro** (quyết định của người dùng 2026-12-09: người dùng có nhiều tài khoản Pro của chính mình, mỗi tài khoản bot Zalo dùng một tài khoản Pro; máy triển khai dự kiến là Sonim XP8800 chạy Termux 64-bit)
+
+- Một hàm duy nhất nhận văn bản, trả văn bản; chọn `claude -p` hay API theo dòng nào có trong `.env` của đối tác.
+- Lệnh: `<CLAUDE_BIN> -p --tools "" --no-session-persistence`, câu hỏi và tin nhắn đưa qua stdin. `CLAUDE_BIN` đặt trong `<DATA_DIR>/admin.env`, mặc định `claude` (trên Termux có thể là lệnh bọc qua `proot-distro`).
+- Tắt hết công cụ là bắt buộc: tin nhắn nhóm là nội dung không tin cậy, Claude Code không được có quyền chạy lệnh hay đọc file.
+- Cách ly từng đối tác: môi trường tiến trình con chỉ gồm `PATH`, `HOME`, các biến Termux cần để chạy lệnh (`TMPDIR`, `PREFIX`, `LD_PRELOAD`, `LANG`, nếu có), `CLAUDE_CODE_OAUTH_TOKEN` của đối tác đó và `CLAUDE_CONFIG_DIR=<DATA_DIR>/<tên>/claude`; không truyền `ANTHROPIC_API_KEY`; thư mục làm việc là một thư mục rỗng. Token không bao giờ nằm trên dòng lệnh hay trong log.
+- Token bị từ chối hoặc hết hạn khi đang chạy: báo qua healthchecks `/fail` với nội dung cố định "token Claude bị từ chối", không kèm chi tiết lỗi.
+- Giới hạn đã biết: token Pro chỉ hợp điều khoản khi bot phục vụ chính chủ tài khoản Pro; tài khoản Zalo của đối tác bên ngoài phải dùng API key. Có báo cáo token `setup-token` bị 401 với `claude -p` ở một số phiên bản; `CLAUDE_CONFIG_DIR` và các cờ trên phải được chạy thử trên máy triển khai trước khi dựa vào.
 
 **Trang admin KHÔNG làm được** (giới hạn thiệt hại nếu mật khẩu lộ)
 
@@ -158,7 +174,7 @@ Quyết định của người dùng (2026-12-04): bot chạy trên máy riêng;
 
 **Dùng lại**: logic đăng nhập QR tách khỏi `src/login.js` thành một hàm dùng chung; lệnh `npm run login -- <tên>` ở terminal giữ nguyên hành vi.
 
-**Kiểm thử**: mọi route bằng server thật trên cổng ngẫu nhiên với zca-js, cloudflared và fetch giả — chưa đăng nhập bị chặn ở mọi route admin, khóa sau 5 lần sai, `Origin` sai bị từ chối, token QR sai → 404, key không hợp lệ không được ghi, không route nào trả về bí mật.
+**Kiểm thử**: mọi route bằng server thật trên cổng ngẫu nhiên với zca-js, cloudflared và fetch giả — chưa đăng nhập bị chặn ở mọi route admin, khóa sau 5 lần sai, `Origin` sai bị từ chối, token QR sai → 404, key/token không hợp lệ không được ghi, tiền tố lạ bị từ chối, ghi loại này xóa loại kia, `claude` giả nhận đúng môi trường và không thấy token trên dòng lệnh, không route nào trả về bí mật.
 
 ### Lệnh run — khởi động
 
