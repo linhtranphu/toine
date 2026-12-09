@@ -113,6 +113,53 @@ Hai lệnh:
 
 Lưu ý cho đối tác: mở đường dẫn trên máy tính rồi quét bằng điện thoại; màn hình xác nhận của Zalo sẽ ghi thiết bị và vị trí của máy chạy bot, không phải của họ.
 
+### Trang admin (công khai qua Cloudflare)
+
+Quyết định của người dùng (2026-12-04): bot chạy trên máy riêng; có một trang admin để quản trị đối tác; trang admin mở ra internet; chỉ admin được nhập API key Claude; đối tác chỉ quét QR.
+
+**Các hướng đã cân nhắc**
+
+- *Admin chỉ ở 127.0.0.1, chỉ trang QR ra internet* — an toàn nhất, không cần mật khẩu. Người dùng không chọn: muốn vào admin từ xa.
+- *Quick tunnel + mật khẩu trong ứng dụng* — không cần tên miền, nhưng địa chỉ đổi mỗi lần khởi động và Cloudflare không cam kết thời gian hoạt động. Bỏ khi người dùng cho biết có tên miền.
+- *Named tunnel + mật khẩu trong ứng dụng* — **được chọn**. Người dùng có tên miền `tplinh.io.vn` trên Cloudflare; địa chỉ cố định `https://chatbot.tplinh.io.vn`.
+- *Thêm Cloudflare Access trước `/admin`* — Cloudflare xác thực email trước khi tới ứng dụng; cấu hình trên dashboard, không cần đổi code. Làm sau nếu muốn thêm một lớp (mật khẩu trong ứng dụng vẫn giữ).
+
+**Thiết lập một lần** (người vận hành tự chạy, ghi trong README): `cloudflared tunnel login` → `cloudflared tunnel create toine` → `cloudflared tunnel route dns toine chatbot.tplinh.io.vn`. Tên tunnel và địa chỉ công khai đặt trong `<DATA_DIR>/admin.env`: `TUNNEL_NAME=toine`, `PUBLIC_URL=https://chatbot.tplinh.io.vn`.
+
+**Lệnh**: `npm run admin` — một tiến trình, một cổng ở `127.0.0.1`, tự chạy `cloudflared tunnel run --url http://127.0.0.1:<cổng> <TUNNEL_NAME>`, in `PUBLIC_URL` ra terminal. Thiếu `cloudflared`, thiếu `TUNNEL_NAME`/`PUBLIC_URL`, hoặc `cloudflared` thoát: báo lỗi kèm lệnh cần chạy rồi thoát. `--local` thì không mở tunnel. `Origin` hợp lệ và link QR hiển thị đều lấy từ `PUBLIC_URL`.
+
+**Đường dẫn**
+
+- `/admin` — trang quản trị, bắt buộc đăng nhập.
+- `/q/<token>` — trang QR của một lần đăng nhập, không cần đăng nhập; token ngẫu nhiên 128 bit, sai token → 404.
+- Mọi đường dẫn khác → 404.
+
+**Xác thực admin**
+
+- `ADMIN_PASSWORD_HASH` (scrypt) trong `<DATA_DIR>/admin.env`; `npm run admin -- --set-password` hỏi mật khẩu ở terminal (tối thiểu 12 ký tự) và ghi hash. Chưa đặt mật khẩu thì lệnh admin từ chối khởi động.
+- Đăng nhập đúng → cookie phiên ngẫu nhiên, `HttpOnly; Secure; SameSite=Strict`, sống 12 giờ, lưu trong bộ nhớ (khởi động lại là đăng nhập lại).
+- Sai mật khẩu: so sánh thời gian hằng; sau 5 lần sai liên tiếp khóa đăng nhập 15 phút (toàn cục, không theo IP vì mọi yêu cầu đều đến từ tunnel).
+- Mọi yêu cầu thay đổi dữ liệu là POST và phải có `Origin` trùng với host đang phục vụ.
+- Header an toàn như trang QR hiện tại (CSP, `Referrer-Policy: no-referrer`), thêm `Cache-Control: no-store`.
+
+**Trang admin làm được**
+
+- Danh sách đối tác (thư mục con của `DATA_DIR`): tên, có phiên Zalo chưa và lưu lúc nào, có API key chưa (chỉ 4 ký tự cuối).
+- Thêm đối tác: tên (theo regex tên hiện có) + `HEALTHCHECK_URL` → tạo thư mục và `.env`.
+- "Tạo link QR" cho một đối tác: sinh token, hiện link `/q/<token>` để gửi đối tác. QR chỉ bắt đầu sinh khi trang QR được mở lần đầu; link hết hạn sau 30 phút hoặc khi đăng nhập xong/hủy. Mỗi đối tác tối đa một lần đăng nhập đang chạy.
+- Xác nhận tài khoản: khi đối tác quét xong, admin thấy tên hiển thị (đã lọc ký tự điều khiển) và bấm "Lưu phiên" hoặc "Hủy"; không bấm trong 5 phút = hủy. Thay cho câu hỏi y/n ở terminal.
+- Nhập API key Claude cho một đối tác: kiểm tra bằng một lời gọi liệt kê model tới Claude API (SDK `@anthropic-ai/sdk`), đúng thì ghi `ANTHROPIC_API_KEY` vào `.env` của đối tác đó (ghi nguyên tử). Giai đoạn này chỉ lưu, chưa dùng.
+
+**Trang admin KHÔNG làm được** (giới hạn thiệt hại nếu mật khẩu lộ)
+
+- Không đọc được tin nhắn, cookie Zalo, API key đã lưu, hay URL healthchecks.
+- Không chạy lệnh, không khởi động/dừng bot. Sau khi lưu phiên, trang chỉ hiện dòng lệnh `pm2 restart <tên>` để admin tự chạy.
+- Hệ quả còn lại nếu lộ mật khẩu: kẻ tấn công có thể gắn tài khoản Zalo khác vào một đối tác, thay API key, thêm đối tác rỗng.
+
+**Dùng lại**: logic đăng nhập QR tách khỏi `src/login.js` thành một hàm dùng chung; lệnh `npm run login -- <tên>` ở terminal giữ nguyên hành vi.
+
+**Kiểm thử**: mọi route bằng server thật trên cổng ngẫu nhiên với zca-js, cloudflared và fetch giả — chưa đăng nhập bị chặn ở mọi route admin, khóa sau 5 lần sai, `Origin` sai bị từ chối, token QR sai → 404, key không hợp lệ không được ghi, không route nào trả về bí mật.
+
 ### Lệnh run — khởi động
 
 1. Đọc cấu hình. Sai hoặc thiếu: in rõ thiếu gì, thoát mã 2.
