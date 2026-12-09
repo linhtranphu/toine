@@ -1,0 +1,244 @@
+// Internet-facing admin page (behind a Cloudflare tunnel). Every request is hostile: nothing from a request is reflected except through fixed message codes.
+import http from "node:http";
+import path from "node:path";
+import { isTenantName } from "./config.js";
+import { listTenants, addTenant, setClaudeCredential } from "./tenants.js";
+import { credentialKind } from "./claude.js";
+import { describeError } from "./describe-error.js";
+
+const MAX_BODY = 8 * 1024;
+const REASONS = ["máy chưa cài Claude Code", "quá 60 giây", "token bị từ chối", "key bị từ chối", "không kết nối được tới Claude API"];
+const MESSAGES = {
+  "bad-login": "Sai mật khẩu.",
+  locked: "Sai mật khẩu quá nhiều lần. Hãy thử lại sau 15 phút.",
+  added: "Đã thêm bot.",
+  "add-failed": "Không thêm được bot. Tên chỉ gồm chữ, số, - và _ (tối đa 64 ký tự), chưa có bot trùng tên, URL phải bắt đầu bằng https://.",
+  "bad-prefix": "Không nhận ra thông tin Claude: token Pro bắt đầu bằng sk-ant-oat, API key bắt đầu bằng sk-ant-api.",
+  ...Object.fromEntries(REASONS.map((r, i) => [`check-failed-${i}`, `Kiểm tra thất bại: ${r}`])),
+  "check-failed": "Kiểm tra thất bại.",
+  "claude-saved": "Đã lưu thông tin Claude.",
+  "claude-save-failed": "Không lưu được thông tin Claude.",
+  "qr-created": "Đã tạo link QR.",
+  "qr-busy": "Bot này đang có một lần đăng nhập chưa xong.",
+  confirmed: "Đã lưu phiên Zalo.",
+  cancelled: "Đã hủy đăng nhập.",
+  "nothing-to-confirm": "Không có đăng nhập nào đang chờ xác nhận.",
+};
+const STATE_TEXT = {
+  pending: "Chờ mở link",
+  running: "Đang đăng nhập",
+  confirming: "Chờ xác nhận tài khoản",
+  saved: "Đã lưu phiên",
+  declined: "Đã hủy",
+  exhausted: "Hết số lần thử",
+  error: "Lỗi",
+};
+
+const CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'";
+const HEADERS = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Content-Security-Policy": CSP };
+const HTML = { "Content-Type": "text/html; charset=utf-8" };
+const COOKIE = "HttpOnly; Secure; SameSite=Strict; Path=/admin";
+
+const esc = (s) =>
+  String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const time = (d) => (d ? d.toISOString().slice(0, 16).replace("T", " ") : "không rõ");
+
+const send = (res, code, extra = {}, body = "") => {
+  res.writeHead(code, { ...HEADERS, ...extra });
+  res.end(body);
+};
+// msg is always one of the fixed codes above.
+const redirect = (res, msg, extra = {}) => send(res, 303, { Location: msg ? `/admin?msg=${msg}` : "/admin", ...extra });
+
+const sidOf = (req) => {
+  for (const part of (req.headers.cookie ?? "").split(";")) {
+    const i = part.indexOf("=");
+    if (i > 0 && part.slice(0, i).trim() === "sid") return part.slice(i + 1).trim();
+  }
+  return null;
+};
+
+// Streams the body, stopping at MAX_BODY: resolves the text, or null when too large.
+const readBody = (req) => new Promise((resolve, reject) => {
+  const chunks = [];
+  let size = 0;
+  const onData = (c) => {
+    size += c.length;
+    if (size <= MAX_BODY) return chunks.push(c);
+    req.off("data", onData);
+    req.pause();
+    resolve(null);
+  };
+  req.on("data", onData);
+  req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+  req.on("error", reject);
+});
+
+// URLSearchParams, or an HTTP status for a refused body.
+async function readForm(req) {
+  const type = (req.headers["content-type"] ?? "").split(";")[0].trim().toLowerCase();
+  if (type !== "application/x-www-form-urlencoded") return 415;
+  if (Number(req.headers["content-length"]) > MAX_BODY) return 413;
+  const body = await readBody(req);
+  if (body === null) return 413;
+  try { decodeURIComponent(body.replace(/\+/g, " ")); } catch { return 400; } // URLSearchParams would accept it silently
+  return new URLSearchParams(body);
+}
+
+const page = (title, body) => `<!doctype html>
+<html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${esc(title)}</title></head>
+<body style="font-family:sans-serif;max-width:1000px;margin:auto;padding:1em">
+${body}
+</body></html>`;
+
+const notice = (msg) => (Object.hasOwn(MESSAGES, msg) ? `<p id="msg"><b>${esc(MESSAGES[msg])}</b></p>\n` : "");
+
+const loginPage = (msg) => page("Đăng nhập admin", `<h2>Trang admin</h2>
+${notice(msg)}<form method="post" action="/admin/login">
+<label>Mật khẩu <input type="password" name="password" autocomplete="current-password" required autofocus></label>
+<button>Đăng nhập</button></form>`);
+
+export function createAdminServer({ dataDir, publicUrl, auth, sessions, checkCredential, claudeBin = "claude" }) {
+  const origin = new URL(publicUrl).origin;
+  const linkBase = publicUrl.replace(/\/+$/, "");
+
+  // Percent-decoded, validated name of an existing tenant, or null.
+  const tenantFrom = (segment) => {
+    let name;
+    try { name = decodeURIComponent(segment); } catch { return null; }
+    return isTenantName(name) && listTenants(dataDir).some((t) => t.name === name) ? name : null;
+  };
+
+  const row = (t, s) => {
+    const n = esc(t.name);
+    const action = (what) => `/admin/tenants/${n}/${what}`;
+    const c = t.claude;
+    const claude = c
+      ? `${c.kind === "pro" ? "Pro" : "API key"} …${esc(c.last4)}, lưu ${time(c.savedAt)}${c.expiresAt ? `, hết hạn khoảng ${time(c.expiresAt)}` : ""}`
+      : "chưa có";
+    let login = s ? esc(STATE_TEXT[s.state] ?? "") : "";
+    if (s?.token) {
+      const link = `${linkBase}/q/${s.token}`;
+      login += `<br>Link: <a href="${esc(link)}">${esc(link)}</a>`;
+    }
+    if (s?.state === "confirming") {
+      login += `<br>Tài khoản: <b>${esc(s.displayName)}</b>
+<form method="post" action="${action("confirm")}"><button name="decision" value="save">Lưu phiên</button> <button name="decision" value="cancel">Hủy</button></form>`;
+    }
+    if (s?.state === "saved") login += `<br>Chạy: <code>pm2 restart ${n}</code>`;
+    return `<tr><td>${n}</td><td>${t.hasSession ? `có (${time(t.sessionSavedAt)})` : "chưa"}</td><td>${claude}</td><td>${login}</td><td>
+<form method="post" action="${action("claude")}"><input type="password" name="credential" autocomplete="off" placeholder="sk-ant-oat… hoặc sk-ant-api…" required> <button>Lưu Claude</button></form>
+<form method="post" action="${action("qr")}"><button>Tạo link QR</button></form></td></tr>`;
+  };
+
+  const dashboard = (msg) => {
+    const status = new Map(sessions.status().map((s) => [s.tenant, s]));
+    const rows = listTenants(dataDir).map((t) => row(t, status.get(t.name))).join("\n");
+    return page("Trang admin", `<h2>Trang admin</h2>
+${notice(msg)}<table border="1" cellpadding="6" style="border-collapse:collapse">
+<tr><th>Bot</th><th>Phiên Zalo</th><th>Claude</th><th>Đăng nhập QR</th><th>Thao tác</th></tr>
+${rows}
+</table>
+<h3>Thêm bot</h3>
+<form method="post" action="/admin/tenants">
+<input name="name" placeholder="tên bot" required maxlength="64" pattern="[A-Za-z0-9_\\-]+" autocomplete="off">
+<input name="healthcheckUrl" type="url" placeholder="https://..." required autocomplete="off">
+<button>Thêm</button></form>
+<form method="post" action="/admin/logout" style="margin-top:2em"><button>Đăng xuất</button></form>
+<script>
+let first = null;
+setInterval(async () => {
+  try {
+    const now = await (await fetch("/admin/state", { cache: "no-store" })).text();
+    if (first === null) { first = now; return; }
+    const busy = [...document.querySelectorAll("input")].some((i) => i === document.activeElement || i.value);
+    if (now !== first && !busy) location.reload();
+  } catch {}
+}, 3000);
+</script>`);
+  };
+
+  async function post(req, res, p) {
+    const t = /^\/admin\/tenants\/([^/]+)\/(claude|qr|confirm)$/.exec(p);
+    if (!t && !["/admin/login", "/admin/logout", "/admin/tenants"].includes(p)) return send(res, 404);
+    const sid = sidOf(req);
+    if (p !== "/admin/login" && !auth.check(sid)) return redirect(res);
+    const name = t ? tenantFrom(t[1]) : null;
+    if (t && !name) return send(res, 404);
+    const form = await readForm(req);
+    if (typeof form === "number") return send(res, form, form === 413 ? { Connection: "close" } : {});
+    const field = (k) => (form.get(k) ?? "").trim();
+
+    if (p === "/admin/login") {
+      const r = auth.login(form.get("password") ?? "");
+      if (r.ok) return redirect(res, null, { "Set-Cookie": `sid=${r.sessionId}; ${COOKIE}; Max-Age=43200` });
+      return redirect(res, r.locked ? "locked" : "bad-login");
+    }
+    if (p === "/admin/logout") {
+      auth.logout(sid);
+      return redirect(res, null, { "Set-Cookie": `sid=; ${COOKIE}; Max-Age=0` });
+    }
+    if (p === "/admin/tenants") {
+      try { addTenant(dataDir, field("name"), field("healthcheckUrl")); } catch { return redirect(res, "add-failed"); }
+      return redirect(res, "added");
+    }
+    if (t[2] === "claude") {
+      const value = field("credential");
+      const kind = credentialKind(value);
+      if (!kind) return redirect(res, "bad-prefix");
+      const r = await checkCredential({ kind, value, bin: claudeBin, configDir: path.join(dataDir, name, "claude") });
+      if (!r?.ok) {
+        const i = REASONS.indexOf(r?.reason);
+        return redirect(res, i < 0 ? "check-failed" : `check-failed-${i}`);
+      }
+      try { setClaudeCredential(dataDir, name, kind, value); } catch { return redirect(res, "claude-save-failed"); }
+      return redirect(res, "claude-saved");
+    }
+    if (t[2] === "qr") {
+      try { sessions.create(name); } catch { return redirect(res, "qr-busy"); }
+      return redirect(res, "qr-created");
+    }
+    const decision = field("decision");
+    if (decision !== "save" && decision !== "cancel") return send(res, 400);
+    if (!sessions.decide(name, decision === "save")) return redirect(res, "nothing-to-confirm");
+    return redirect(res, decision === "save" ? "confirmed" : "cancelled");
+  }
+
+  async function handle(req, res) {
+    const [p, query = ""] = (req.url ?? "").split(/\?(.*)/s);
+    if (req.method === "POST") {
+      if (req.headers.origin !== origin) return send(res, 403); // before any other work
+      return post(req, res, p);
+    }
+    if (req.method !== "GET") return send(res, 404);
+    if (p === "/admin") {
+      const msg = new URLSearchParams(query).get("msg");
+      return send(res, 200, HTML, auth.check(sidOf(req)) ? dashboard(msg) : loginPage(msg));
+    }
+    if (p === "/admin/state") {
+      if (!auth.check(sidOf(req))) return send(res, 401);
+      const body = JSON.stringify(sessions.status().map(({ token, ...s }) => s));
+      return send(res, 200, { "Content-Type": "application/json" }, body);
+    }
+    const q = /^\/q\/([^/]+)(\/qr\.png|\/state)?$/.exec(p);
+    const qrPage = q && sessions.open(q[1]);
+    if (qrPage) return qrPage.handle(req, res, p.slice(2));
+    send(res, 404);
+  }
+
+  const server = http.createServer((req, res) => {
+    handle(req, res).catch((e) => {
+      console.error(describeError(e));
+      if (res.headersSent) res.destroy();
+      else send(res, 500);
+    });
+  });
+  // Unparseable requests: Node's default 400 lacks the security headers.
+  const rawHeaders = Object.entries(HEADERS).map(([k, v]) => `${k}: ${v}\r\n`).join("");
+  server.on("clientError", (e, socket) => {
+    if (socket.writable) socket.end(`HTTP/1.1 400 Bad Request\r\n${rawHeaders}Content-Length: 0\r\nConnection: close\r\n\r\n`);
+    else socket.destroy();
+  });
+  return server;
+}
