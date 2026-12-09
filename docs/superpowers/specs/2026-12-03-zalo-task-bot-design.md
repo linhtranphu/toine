@@ -171,6 +171,7 @@ Quyết định của người dùng (2026-12-04): bot chạy trên máy riêng;
 - Không đọc được tin nhắn, cookie Zalo, API key đã lưu, hay URL healthchecks.
 - Không chạy lệnh nào do yêu cầu chọn; không dừng hay xóa bot. Ngoại lệ duy nhất là nút khởi động lại bot (mục dưới).
 - Hệ quả còn lại nếu lộ mật khẩu: kẻ tấn công có thể gắn tài khoản Zalo khác vào một đối tác, thay API key, thêm đối tác rỗng, và (từ khi có nút khởi động lại) tự kích hoạt tài khoản vừa gắn mà không cần người vận hành chạy lệnh.
+- Từ giai đoạn 2A (trang "Quyền hỏi", xem `2026-12-09-ask-bot-permissions-design.md`) trang hiện tên group và tên thành viên đã nhắn tin, vẫn không hiện nội dung tin. Lộ mật khẩu thì kẻ tấn công còn xem được ai ở group nào và tự cấp quyền hỏi cho một thành viên; họ chỉ đọc được câu trả lời nếu bản thân đang ở trong group đó.
 
 **Nút "Khởi động lại bot"** (quyết định của người dùng 2026-12-09: bước `pm2 restart <tên>` phải là một nút trong trang admin)
 
@@ -272,6 +273,8 @@ Mã nguồn thư viện không trả lời được những điều này; kết 
 5. `msg_id` có duy nhất toàn tài khoản không (thiết kế không phụ thuộc điều này nhờ khóa `(group_id, msg_id)`).
 
 ## Thiết kế giai đoạn 2 (tóm tắt, sẽ chi tiết hóa khi giai đoạn 1 đạt)
+
+> Quyền hỏi và hỏi bot đã được chi tiết hóa, và thay phần dưới đây, trong `2026-12-09-ask-bot-permissions-design.md` (giai đoạn 2A): quyền đặt trên trang admin (người hỏi mặc định và quyền theo group), không có `OWNER_ID` hay lệnh qua tin nhắn riêng. Nhắc cuối ngày là giai đoạn 2B.
 
 - **Quyền hỏi bot:** `OWNER_ID` là chủ bot của đối tác, luôn có quyền ở mọi group. Bảng `permissions(user_id, group_id)`, `group_id = '*'` là mọi group. Chỉ chủ bot ra lệnh, qua tin nhắn riêng: `them <sđt> all`, `them <sđt> <tên group>`, `xoa <sđt>`, `ds`. Xác định người bằng số điện thoại; người tắt tìm kiếm theo số thì chưa thêm được.
 - **Hỏi bot:** tin có tag bot từ người có quyền ở group đó → LLM đọc tin 7 ngày của group → trả lời trong group. Người không có quyền: im lặng.

@@ -7,8 +7,10 @@ import { listTenants, addTenant, setClaudeCredential } from "./tenants.js";
 import { credentialKind } from "./claude.js";
 import { isPm2SafeName } from "./pm2.js";
 import { describeError } from "./describe-error.js";
+import { readAccess, saveDefault, saveGroup } from "./access-db.js";
 
 const MAX_BODY = 8 * 1024;
+const MAX_ACCESS_BODY = 64 * 1024; // the permission forms carry one field per ticked member
 const REASONS = ["máy chưa cài Claude Code", "quá 60 giây", "token bị từ chối", "key bị từ chối", "không kết nối được tới Claude API"];
 const MESSAGES = {
   "bad-login": "Sai mật khẩu.",
@@ -35,6 +37,8 @@ const MESSAGES = {
   "restart-NOT_INSTALLED": "Máy chưa cài pm2 (npm install -g pm2).",
   "restart-TIMEOUT": "pm2 không trả lời sau 30 giây.",
   "restart-FAILED": "Không khởi động được bot. Xem pm2 logs của bot đó.",
+  "access-saved": "Đã lưu quyền hỏi.",
+  "access-failed": "Không lưu được quyền hỏi.",
 };
 const STATE_TEXT = {
   pending: "Chờ mở link",
@@ -76,13 +80,13 @@ const sidOf = (req) => {
   return null;
 };
 
-// Streams the body, stopping at MAX_BODY: resolves the text, or null when too large.
-const readBody = (req) => new Promise((resolve, reject) => {
+// Streams the body, stopping at limit: resolves the text, or null when too large.
+const readBody = (req, limit) => new Promise((resolve, reject) => {
   const chunks = [];
   let size = 0;
   const onData = (c) => {
     size += c.length;
-    if (size <= MAX_BODY) return chunks.push(c);
+    if (size <= limit) return chunks.push(c);
     req.off("data", onData);
     req.pause();
     resolve(null);
@@ -93,11 +97,11 @@ const readBody = (req) => new Promise((resolve, reject) => {
 });
 
 // URLSearchParams, or an HTTP status for a refused body.
-async function readForm(req) {
+async function readForm(req, limit = MAX_BODY) {
   const type = (req.headers["content-type"] ?? "").split(";")[0].trim().toLowerCase();
   if (type !== "application/x-www-form-urlencoded") return 415;
-  if (Number(req.headers["content-length"]) > MAX_BODY) return 413;
-  const body = await readBody(req);
+  if (Number(req.headers["content-length"]) > limit) return 413;
+  const body = await readBody(req, limit);
   if (body === null) return 413;
   try { decodeURIComponent(body.replace(/\+/g, " ")); } catch { return 400; } // URLSearchParams would accept it silently
   return new URLSearchParams(body);
@@ -155,7 +159,8 @@ export function createAdminServer({ dataDir, publicUrl, auth, sessions, checkCre
 <form method="post" action="${action("restart")}"><button>Khởi động lại bot</button></form>` : "";
     return `<tr><td>${n}</td><td>${t.hasSession ? `có (${time(t.sessionSavedAt)})` : "chưa"}</td><td>${claude}</td><td>${login}</td><td>
 <form method="post" action="${action("claude")}"><input type="password" name="credential" autocomplete="new-password" placeholder="sk-ant-oat… hoặc sk-ant-api…" required> <button>Lưu Claude</button></form>
-<form method="post" action="${action("qr")}"><button>Tạo link QR</button></form>${restart}</td></tr>`;
+<form method="post" action="${action("qr")}"><button>Tạo link QR</button></form>${restart}
+<a href="${action("access")}">Quyền hỏi</a></td></tr>`;
   };
 
   const dashboard = (msg) => {
@@ -185,14 +190,36 @@ setInterval(async () => {
 </script>`);
   };
 
+  // shortcut: one page with every group and member, no pagination; fine for tens of groups, paginate if a bot reaches thousands of members.
+  const accessPage = (name, msg) => {
+    const n = esc(name);
+    const data = readAccess(path.join(dataDir, name, "messages.sqlite"));
+    const head = `<p><a href="/admin">← Trang admin</a></p>
+<h2>Quyền hỏi — ${n}</h2>
+${notice(msg)}`;
+    if (!data) return page("Quyền hỏi", `${head}<p>Bot này chưa chạy lần nào nên chưa có dữ liệu. Hãy khởi động bot rồi quay lại.</p>`);
+    const box = (p, checked) => `<label><input type="checkbox" name="user_id" value="${esc(p.id)}"${checked ? " checked" : ""}> ${esc(p.name ?? p.id)} <small>(${esc(p.id)})</small></label><br>`;
+    const groups = data.groups.map((g) => `<h3>${esc(g.name ?? g.id)}</h3>
+<form method="post" action="/admin/tenants/${n}/access/group"><input type="hidden" name="group_id" value="${esc(g.id)}">
+${g.members.map((m) => box(m, m.allowed)).join("\n")}
+<button>Lưu</button></form>`).join("\n");
+    return page("Quyền hỏi", `${head}<p>Một người chỉ hiện ở đây sau khi đã nhắn ít nhất một tin trong một group có bot.</p>
+<h3>Người hỏi mặc định (được hỏi ở mọi group)</h3>
+<form method="post" action="/admin/tenants/${n}/access/default">
+${data.people.map((p) => box(p, p.isDefault)).join("\n")}
+<button>Lưu</button></form>
+${groups}`);
+  };
+
   async function post(req, res, p) {
-    const t = /^\/admin\/tenants\/([^/]+)\/(claude|qr|confirm|restart)$/.exec(p);
+    const t = /^\/admin\/tenants\/([^/]+)\/(claude|qr|confirm|restart|access\/default|access\/group)$/.exec(p);
     if (!t && !["/admin/login", "/admin/logout", "/admin/tenants"].includes(p)) return send(res, 404);
     const sid = sidOf(req);
     if (p !== "/admin/login" && !auth.check(sid)) return redirect(res);
     const name = t ? tenantFrom(t[1]) : null;
     if (t && !name) return send(res, 404);
-    const form = await readForm(req);
+    const isAccess = t?.[2].startsWith("access/");
+    const form = await readForm(req, isAccess ? MAX_ACCESS_BODY : MAX_BODY);
     if (typeof form === "number") return send(res, form, form === 413 ? { Connection: "close" } : {});
     const field = (k) => (form.get(k) ?? "").trim();
 
@@ -211,6 +238,18 @@ setInterval(async () => {
         return redirect(res, "add-failed");
       }
       return redirect(res, "added");
+    }
+    if (isAccess) {
+      // ids are checked against this bot's store by access-db; nothing from the form is echoed back
+      const dbPath = path.join(dataDir, name, "messages.sqlite");
+      let ok;
+      try {
+        ok = t[2] === "access/default" ? saveDefault(dbPath, form.getAll("user_id")) : saveGroup(dbPath, form.get("group_id") ?? "", form.getAll("user_id"));
+      } catch (e) {
+        console.error(describeError(e));
+        ok = false;
+      }
+      return send(res, 303, { Location: `/admin/tenants/${name}/access?msg=${ok ? "access-saved" : "access-failed"}` });
     }
     if (t[2] === "claude") {
       const value = field("credential");
@@ -285,6 +324,13 @@ setInterval(async () => {
       if (!auth.check(sidOf(req))) return send(res, 401);
       const body = JSON.stringify(sessions.status().map(({ token, ...s }) => s));
       return send(res, 200, { "Content-Type": "application/json" }, body);
+    }
+    const a = /^\/admin\/tenants\/([^/]+)\/access$/.exec(p);
+    if (a) {
+      if (!auth.check(sidOf(req))) return redirect(res); // before the tenant lookup: anonymous callers must not learn which bots exist
+      const name = tenantFrom(a[1]);
+      if (!name) return send(res, 404);
+      return send(res, 200, HTML, accessPage(name, new URLSearchParams(query).get("msg")));
     }
     const q = /^\/q\/([^/]+)(\/qr\.png|\/state)?$/.exec(p);
     // only the page's own requests (/state, /qr.png) start the login: a chat link preview fetches the HTML only

@@ -10,6 +10,8 @@ import { hashPassword, createAuth } from "../src/admin-auth.js";
 import { createLoginSessions } from "../src/login-sessions.js";
 import { addTenant } from "../src/tenants.js";
 import { readEnvFile } from "../src/env-file.js";
+import { openStore } from "../src/store.js";
+import { DatabaseSync } from "node:sqlite";
 
 const PUBLIC = "https://admin.example.test";
 const PW = "mat-khau-admin-rat-dai-123";
@@ -738,4 +740,142 @@ test("khởi động lại bot: thư mục cũ có tên pm2 hiểu thành thứ 
   }
   assert.match(await s.dashboard(cookie, "?msg=restart-bad-name"), /không dùng được với pm2/);
   assert.equal(s.restarts.length, 0);
+});
+
+const ACCESS_TEXT = "NOI-DUNG-TIN-BI-MAT";
+// Store made by the bot's own code, as on a real machine.
+function seedStore(dataDir, name, rows, groupNames = {}) {
+  const st = openStore(path.join(dataDir, name, "messages.sqlite"));
+  let i = 0;
+  for (const [g, uid, dName] of rows) st.save({ group_id: g, msg_id: String(++i), sender_id: uid, sender_name: dName, ts: 1000 + i, type: "webchat", text: ACCESS_TEXT, raw: "{}" }, "live");
+  for (const [g, gName] of Object.entries(groupNames)) st.setGroupName(g, gName, 1);
+  st.close();
+}
+const ACCESS_POSTS = ["/admin/tenants/lan/access/default", "/admin/tenants/lan/access/group"];
+const permRows = (dataDir) => {
+  const db = new DatabaseSync(path.join(dataDir, "lan", "messages.sqlite"));
+  try { return db.prepare("SELECT group_id, user_id FROM permissions ORDER BY group_id, user_id").all().map((r) => `${r.group_id}:${r.user_id}`); } finally { db.close(); }
+};
+
+test("quyền hỏi: chưa đăng nhập → 303 về /admin ở GET và cả hai POST, không ghi gì; sai Origin → 403", async (t) => {
+  const s = await setup(t);
+  captureErrors(t);
+  addTenant(s.dataDir, "lan", HC);
+  seedStore(s.dataDir, "lan", [["g1", "u1", "Anh-Ten-Rieng"]]);
+  for (const cookie of [undefined, "sid=" + "0".repeat(64)]) {
+    for (const p of ["/admin/tenants/lan/access", "/admin/tenants/khong-co/access"]) {
+      const res = await s.call("GET", p, { cookie });
+      assert.equal(res.status, 303, p);
+      assert.equal(res.location, "/admin");
+      assert.ok(!res.text.includes("Anh-Ten-Rieng"));
+    }
+    for (const p of ACCESS_POSTS) {
+      const res = await s.call("POST", p, { cookie, form: { group_id: "g1", user_id: "u1" } });
+      assert.equal(res.status, 303, p);
+      assert.equal(res.location, "/admin");
+    }
+  }
+  const cookie = await s.login();
+  for (const p of ACCESS_POSTS) {
+    assert.equal((await s.call("POST", p, { cookie, origin: "https://evil.example", form: { group_id: "g1", user_id: "u1" } })).status, 403);
+  }
+  assert.deepEqual(permRows(s.dataDir), []);
+});
+
+test("quyền hỏi: bot không có → 404; kho chưa có → câu cố định, không tạo file, POST → access-failed", async (t) => {
+  const s = await setup(t);
+  const cookie = await s.login();
+  addTenant(s.dataDir, "lan", HC);
+  for (const p of ["/admin/tenants/khong-co/access", "/admin/tenants/..%2flan/access", "/admin/tenants/%E0%A4%A/access", "/admin/tenants/lan/access/x"]) {
+    assert.equal((await s.call("GET", p, { cookie })).status, 404, p);
+  }
+  for (const p of ["/admin/tenants/khong-co/access/default", "/admin/tenants/khong-co/access/group", "/admin/tenants/lan/access"]) {
+    assert.equal((await s.call("POST", p, { cookie, form: "user_id=u1" })).status, 404, p);
+  }
+  const page = await s.call("GET", "/admin/tenants/lan/access", { cookie });
+  assert.equal(page.status, 200);
+  assert.ok(page.text.includes("Bot này chưa chạy lần nào nên chưa có dữ liệu. Hãy khởi động bot rồi quay lại."));
+  assert.ok(!page.text.includes("<form"));
+  for (const p of ACCESS_POSTS) {
+    const res = await s.call("POST", p, { cookie, form: { group_id: "g1", user_id: "u1" } });
+    assert.equal(res.location, "/admin/tenants/lan/access?msg=access-failed");
+  }
+  assert.ok(!fs.existsSync(path.join(s.dataDir, "lan", "messages.sqlite")));
+});
+
+test("quyền hỏi: tên có HTML được escape, kể cả trong thuộc tính; không hiện nội dung tin; dashboard có liên kết", async (t) => {
+  const s = await setup(t);
+  const cookie = await s.login();
+  addTenant(s.dataDir, "lan", HC);
+  seedStore(s.dataDir, "lan", [["g\"><b>1", "u\"><i>1", "<script>alert(1)</script>\"An"], ["g2", "u2", null]], { "g\"><b>1": "<script>nhom</script>\"" });
+  const page = (await s.call("GET", "/admin/tenants/lan/access", { cookie })).text;
+  assert.ok(!page.includes("<script>"));
+  assert.ok(!page.includes("<b>") && !page.includes("<i>"));
+  assert.ok(page.includes("&lt;script&gt;alert(1)&lt;/script&gt;&quot;An"));
+  assert.ok(page.includes("&lt;script&gt;nhom&lt;/script&gt;&quot;"));
+  assert.ok(page.includes('value="u&quot;&gt;&lt;i&gt;1"'));
+  assert.ok(page.includes('name="group_id" value="g&quot;&gt;&lt;b&gt;1"'));
+  assert.ok(page.includes(">g2<"), "a group without a name shows its id");
+  assert.ok(page.includes("Người hỏi mặc định (được hỏi ở mọi group)"));
+  assert.ok(page.includes('href="/admin"'));
+  assert.ok(!page.includes(ACCESS_TEXT));
+  assert.ok((await s.dashboard(cookie)).includes('<a href="/admin/tenants/lan/access">Quyền hỏi</a>'));
+});
+
+test("quyền hỏi: tick rồi lưu → trang hiện đã tick; id lạ → access-failed, không ghi; msg hiện đúng chữ", async (t) => {
+  const s = await setup(t);
+  const cookie = await s.login();
+  addTenant(s.dataDir, "lan", HC);
+  seedStore(s.dataDir, "lan", [["g1", "u1", "An"], ["g1", "u2", "Bình"], ["g2", "u3", "Chi"]], { g1: "Nhóm A" });
+  const DEFAULT = "/admin/tenants/lan/access/default", GROUP = "/admin/tenants/lan/access/group";
+  const SAVED = "/admin/tenants/lan/access?msg=access-saved", FAILED = "/admin/tenants/lan/access?msg=access-failed";
+  assert.equal((await s.call("POST", DEFAULT, { cookie, form: "user_id=u1&user_id=u3" })).location, SAVED);
+  assert.equal((await s.call("POST", GROUP, { cookie, form: "group_id=g1&user_id=u2" })).location, SAVED);
+  assert.deepEqual(permRows(s.dataDir), ["*:u1", "*:u3", "g1:u2"]);
+  const page = (await s.call("GET", "/admin/tenants/lan/access?msg=access-saved", { cookie })).text;
+  assert.ok(page.includes("Đã lưu quyền hỏi."));
+  const checked = [...page.matchAll(/<input type="checkbox" name="user_id" value="([^"]+)" checked>/g)].map((m) => m[1]);
+  assert.deepEqual(checked, ["u1", "u3", "u2"]); // default list u1, u3; then g1's member u2
+
+  for (const [p, form] of [[DEFAULT, "user_id=u9"], [DEFAULT, "user_id=0"], [GROUP, "group_id=g1&user_id=u3"], [GROUP, "group_id=g9"],
+    [GROUP, "group_id=*&user_id=u1"], [GROUP, "user_id=u1"]]) {
+    assert.equal((await s.call("POST", p, { cookie, form })).location, FAILED, form);
+  }
+  assert.deepEqual(permRows(s.dataDir), ["*:u1", "*:u3", "g1:u2"]);
+  assert.match((await s.call("GET", "/admin/tenants/lan/access?msg=access-failed", { cookie })).text, /Không lưu được quyền hỏi\./);
+  const plain = (await s.call("GET", "/admin/tenants/lan/access", { cookie })).text;
+  for (const q of ["?msg=%3Cscript%3Ezzqq", "?msg=__proto__", "?msg=zzqq"]) {
+    assert.equal((await s.call("GET", "/admin/tenants/lan/access" + q, { cookie })).text, plain, q);
+  }
+  assert.equal((await s.call("POST", DEFAULT, { cookie, form: "" })).location, SAVED); // an empty list clears it
+  assert.deepEqual(permRows(s.dataDir), ["g1:u2"]);
+});
+
+test("quyền hỏi: body 20 KB được nhận ở access/group nhưng 413 ở /claude; quá 64 KB → 413", async (t) => {
+  const s = await setup(t);
+  const cookie = await s.login();
+  addTenant(s.dataDir, "lan", HC);
+  seedStore(s.dataDir, "lan", [["g1", "u1", "An"]]);
+  const big = "group_id=g1&" + Array(1800).fill("user_id=u1").join("&");
+  assert.ok(big.length > 19 * 1024 && big.length < 64 * 1024);
+  assert.equal((await s.call("POST", "/admin/tenants/lan/access/group", { cookie, form: big })).location, "/admin/tenants/lan/access?msg=access-saved");
+  assert.deepEqual(permRows(s.dataDir), ["g1:u1"]);
+  const claude = await s.call("POST", "/admin/tenants/lan/claude", { cookie, form: "credential=" + "a".repeat(20 * 1024) });
+  assert.equal(claude.status, 413);
+  assert.equal(s.checks.length, 0);
+  const huge = await s.call("POST", "/admin/tenants/lan/access/default", { cookie, form: "user_id=" + "a".repeat(65 * 1024) });
+  assert.equal(huge.status, 413);
+  assert.equal(huge.headers.connection, "close");
+});
+
+test("quyền hỏi: lỗi bất ngờ khi lưu → access-failed, có một dòng log không chứa id", async (t) => {
+  const s = await setup(t);
+  const logged = captureErrors(t);
+  const cookie = await s.login();
+  addTenant(s.dataDir, "lan", HC);
+  fs.writeFileSync(path.join(s.dataDir, "lan", "messages.sqlite"), "không phải sqlite ".repeat(100));
+  const res = await s.call("POST", "/admin/tenants/lan/access/default", { cookie, form: "user_id=uid-rieng" });
+  assert.equal(res.location, "/admin/tenants/lan/access?msg=access-failed");
+  assert.equal(logged.length, 1);
+  assert.ok(!logged[0].includes("uid-rieng"));
 });

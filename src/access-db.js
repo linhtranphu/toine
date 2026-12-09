@@ -1,0 +1,80 @@
+// The admin process's only access to a bot's messages.sqlite. The bot owns the schema (openStore): this file never creates the
+// file or a table, only SELECTs from messages/groups/permissions and INSERTs/DELETEs in permissions, one short connection per call.
+import fs from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+
+const MAX_IDS = 2000;
+// "0" is the bot's own account in old reconciled rows: never a person.
+const PERSON = "sender_id IS NOT NULL AND sender_id <> '0'";
+
+// An existing store holding all three tables, or null. Opening a missing path would create the file.
+function open(dbPath, readOnly) {
+  if (!fs.existsSync(dbPath)) return null;
+  const db = new DatabaseSync(dbPath, { readOnly });
+  let ok = false;
+  try {
+    db.exec("PRAGMA busy_timeout = 5000");
+    ok = db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name IN ('messages', 'groups', 'permissions')").get().n === 3;
+  } finally {
+    if (!ok) db.close();
+  }
+  return ok ? db : null;
+}
+
+// One row per partition: the sender_name of that sender's newest message.
+const newest = (partition) => `SELECT group_id, sender_id AS id, sender_name AS name FROM (SELECT group_id, sender_id, sender_name,
+  ROW_NUMBER() OVER (PARTITION BY ${partition} ORDER BY ts DESC, rowid DESC) AS k FROM messages WHERE ${PERSON}) WHERE k = 1
+  ORDER BY name IS NULL, name, id`;
+
+export function readAccess(dbPath) {
+  const db = open(dbPath, true);
+  if (!db) return null;
+  try {
+    const allowed = new Set(db.prepare("SELECT user_id, group_id FROM permissions").all().map((r) => `${r.group_id}\n${r.user_id}`));
+    const people = db.prepare(newest("sender_id")).all().map((r) => ({ id: r.id, name: r.name, isDefault: allowed.has(`*\n${r.id}`) }));
+    const groups = db.prepare(`SELECT m.group_id AS id, g.name AS name FROM (SELECT DISTINCT group_id FROM messages WHERE group_id IS NOT NULL) m
+      LEFT JOIN groups g ON g.group_id = m.group_id ORDER BY g.name IS NULL, g.name, m.group_id`).all()
+      .map((r) => ({ id: r.id, name: r.name, members: [] }));
+    const byId = new Map(groups.map((g) => [g.id, g]));
+    for (const r of db.prepare(newest("group_id, sender_id")).all()) {
+      byId.get(r.group_id).members.push({ id: r.id, name: r.name, allowed: allowed.has(`${r.group_id}\n${r.id}`) });
+    }
+    return { people, groups };
+  } finally {
+    db.close();
+  }
+}
+
+// Replaces every permission row of groupKey ('*' = default askers) with userIds, in one transaction.
+// Refuses, writing nothing, unless the group is in messages and every id is a sender there (any group for '*').
+function replace(dbPath, groupKey, userIds) {
+  if (userIds.length > MAX_IDS) return false;
+  const db = open(dbPath, false);
+  if (!db) return false;
+  try {
+    db.exec("BEGIN IMMEDIATE");
+    let done = false;
+    try {
+      const one = groupKey !== "*";
+      if (one && !db.prepare("SELECT 1 FROM messages WHERE group_id = ? LIMIT 1").get(groupKey)) return false;
+      const known = new Set(db.prepare(`SELECT DISTINCT sender_id AS id FROM messages WHERE ${PERSON}${one ? " AND group_id = ?" : ""}`)
+        .all(...(one ? [groupKey] : [])).map((r) => r.id));
+      const ids = [...new Set(userIds)];
+      if (!ids.every((id) => known.has(id))) return false;
+      db.prepare("DELETE FROM permissions WHERE group_id = ?").run(groupKey);
+      const insert = db.prepare("INSERT INTO permissions (user_id, group_id) VALUES (?, ?)");
+      for (const id of ids) insert.run(id, groupKey);
+      db.exec("COMMIT");
+      done = true;
+      return true;
+    } finally {
+      if (!done && db.isTransaction) db.exec("ROLLBACK");
+    }
+  } finally {
+    db.close();
+  }
+}
+
+export const saveDefault = (dbPath, userIds) => replace(dbPath, "*", userIds);
+
+export const saveGroup = (dbPath, groupId, userIds) => groupId !== "*" && replace(dbPath, groupId, userIds);

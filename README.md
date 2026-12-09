@@ -110,8 +110,10 @@ Lệnh in `Trang admin: <PUBLIC_URL>/admin`. Nếu `cloudflared` thoát hoặc c
 - Làm được: thêm đối tác; lưu token Pro hoặc API key của Claude cho từng đối tác (được kiểm tra trước khi lưu); tạo link QR để đối tác tự quét, rồi bạn xác nhận tài khoản và lưu phiên Zalo.
 - Khởi động lại bot: mỗi bot đã có phiên Zalo có nút "Khởi động lại bot". Sau khi lưu phiên mới, bấm nút này thay cho việc gõ `pm2 restart <tên>`. Nếu pm2 chưa có tiến trình đúng tên bot, lần bấm đầu sẽ chạy đúng lệnh `pm2 start` ở phần *Chạy lâu dài* rồi `pm2 save`. Bot được khởi động thừa hưởng môi trường của trang admin, nên trang admin phải được `pm2 start` từ thư mục gốc repo với đúng `DATA_DIR`. Trang chỉ báo kết quả bằng một câu; chi tiết xem `pm2 logs <tên>`.
 - Tên bot không được bắt đầu bằng `-`, không toàn số, không phải `all`, `admin`, `default`, và không nên trùng tên một tiến trình pm2 khác trên máy (ví dụ `cloudflared`): pm2 sẽ khởi động lại tiến trình đó.
+- Quyền hỏi: liên kết "Quyền hỏi" ở mỗi dòng bot mở trang chọn ai được hỏi bot (xem *Hỏi bot trong group*). Tick người ở mục "Người hỏi mặc định" để họ hỏi được ở mọi group có bot (kể cả group bot vào sau); tick người trong từng group để họ chỉ hỏi được ở group đó. Mỗi khung có nút "Lưu" riêng; bỏ tick rồi lưu là thu hồi quyền. Có hiệu lực ngay, không cần khởi động lại bot. Một người chỉ hiện trong trang sau khi đã nhắn ít nhất một tin trong một group có bot; bot chưa chạy lần nào thì trang chưa có dữ liệu.
+- Trang hiện tên group và tên thành viên đã nhắn tin, nhưng không bao giờ hiện nội dung tin nhắn.
 - Không làm được: dừng hay xóa bot, đọc tin nhắn, xem lại token/key đã lưu, hay chạy lệnh nào khác.
-- Nếu mật khẩu admin lộ, kẻ tấn công có thể gắn tài khoản Zalo khác vào một bot rồi tự bấm khởi động lại để bot dùng tài khoản đó.
+- Nếu mật khẩu admin lộ, kẻ tấn công có thể gắn tài khoản Zalo khác vào một bot rồi tự bấm khởi động lại để bot dùng tài khoản đó. Họ cũng xem được ai ở group nào và tự cấp quyền hỏi cho một thành viên; họ chỉ đọc được câu trả lời nếu bản thân đang ở trong group đó.
 - Sai mật khẩu 5 lần thì đăng nhập admin bị khóa 15 phút (log ghi một dòng). Ai biết địa chỉ trang cũng có thể cố tình gây khóa; `pm2 restart admin` gỡ khóa ngay. Cách chặn tận gốc là đặt Cloudflare Access trước `/admin`.
 
 ### Lấy token Pro
@@ -126,6 +128,13 @@ Mặc định trang gọi `claude`. Nếu Claude Code chạy trong `proot-distro
 
 - Token Pro chỉ dành cho việc dùng của chính chủ tài khoản admin; không dùng token Pro của người khác cho đối tác.
 - Có báo cáo rằng một số phiên bản Claude Code từ chối (lỗi 401) token tạo bằng `claude setup-token` khi chạy `claude -p`. Nếu trang báo "token bị từ chối", tạo lại token có thể không giúp được; hãy cập nhật Claude Code, hoặc dùng API key thay cho token.
+
+## Hỏi bot trong group
+
+- Trong group có bot, tag tài khoản Zalo của bot kèm câu hỏi (ví dụ "@Bot tôi đang cần làm gì?"). Bot đọc tin văn bản 7 ngày gần nhất của chính group đó và trả lời ngay trong group, dưới tên tài khoản bot. Tag mà không hỏi gì thì coi như hỏi "Tôi đang cần làm gì?".
+- Chỉ người được cấp quyền trên trang admin (*Quyền hỏi*) mới được trả lời; người khác tag bot thì bot im lặng hoàn toàn. Tin do chính tài khoản bot gửi không bao giờ được coi là câu hỏi, nên người hỏi phải dùng tài khoản Zalo khác.
+- Câu trả lời cố định: "Bot chưa được cấu hình Claude." (bot chưa có token/key), "Bot chưa trả lời được, hãy thử lại sau." (Claude lỗi hoặc quá hạn; nhà cung cấp nhận một tin báo), "Bot đang bận, hãy hỏi lại sau ít phút." (đã có một câu đang trả lời và 3 câu chờ, hoặc câu chờ quá 5 phút).
+- Bot có token Pro thì hỏi Claude Sonnet qua `claude -p`; có API key thì hỏi Claude Haiku 5.5 qua API. Đổi token/key trên trang admin có hiệu lực ở câu hỏi sau, không cần khởi động lại bot.
 
 ## Mã thoát
 
