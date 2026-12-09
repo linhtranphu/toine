@@ -1,0 +1,104 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { hashPassword, verifyPassword, createAuth } from "../src/admin-auth.js";
+
+const MIN = 60_000;
+const HOUR = 60 * MIN;
+const PW = "correct horse battery";
+const HASH = hashPassword(PW); // scrypt once; shared by the tests below
+
+function setup() {
+  const clock = { t: 1_000_000 };
+  const auth = createAuth({ passwordHash: HASH, now: () => clock.t });
+  return { clock, auth };
+}
+const fail = (auth, n) => { for (let i = 0; i < n; i++) auth.login("sai-mat-khau-xxx"); };
+
+test("hash/verify round trip, wrong password, format", () => {
+  assert.match(HASH, /^scrypt\$[0-9a-f]{32}\$[0-9a-f]{128}$/);
+  assert.equal(verifyPassword(PW, HASH), true);
+  assert.equal(verifyPassword("wrong password!", HASH), false);
+});
+
+test("password shorter than 12 characters is rejected", () => {
+  assert.throws(() => hashPassword("x".repeat(11)), { message: "mật khẩu phải có ít nhất 12 ký tự" });
+  assert.doesNotThrow(() => hashPassword("x".repeat(12)));
+});
+
+test("verifyPassword returns false for malformed stored or non-string password", () => {
+  for (const bad of ["", "garbage", "scrypt$zz$zz", "scrypt$abcd", "md5$aa$bb", undefined, null, 5]) {
+    assert.equal(verifyPassword(PW, bad), false);
+  }
+  assert.equal(verifyPassword(undefined, HASH), false);
+  assert.equal(verifyPassword(12345, HASH), false);
+});
+
+test("two hashes of the same password differ", () => {
+  assert.notEqual(hashPassword(PW), hashPassword(PW));
+});
+
+test("login success gives a session that check accepts", () => {
+  const { auth } = setup();
+  const r = auth.login(PW);
+  assert.equal(r.ok, true);
+  assert.match(r.sessionId, /^[0-9a-f]{64}$/);
+  assert.equal(auth.check(r.sessionId), true);
+});
+
+test("check is false for unknown, empty and non-string ids", () => {
+  const { auth } = setup();
+  for (const id of ["nope", "", undefined, null, 123, {}]) assert.equal(auth.check(id), false);
+});
+
+test("session expires after 12 hours", () => {
+  const { auth, clock } = setup();
+  const { sessionId } = auth.login(PW);
+  clock.t += 12 * HOUR - 1;
+  assert.equal(auth.check(sessionId), true);
+  clock.t += 1;
+  assert.equal(auth.check(sessionId), false);
+  clock.t -= 5 * HOUR; // deleted on expiry, not merely hidden
+  assert.equal(auth.check(sessionId), false);
+});
+
+test("logout invalidates the session", () => {
+  const { auth } = setup();
+  const { sessionId } = auth.login(PW);
+  auth.logout(sessionId);
+  assert.equal(auth.check(sessionId), false);
+  assert.doesNotThrow(() => auth.logout("unknown"));
+});
+
+test("a wrong password is not locked on the first failures", () => {
+  const { auth } = setup();
+  assert.deepEqual(auth.login("sai-mat-khau-xxx"), { ok: false, locked: false });
+});
+
+test("4 failures then success resets the counter", () => {
+  const { auth } = setup();
+  fail(auth, 4);
+  assert.equal(auth.login(PW).ok, true);
+  fail(auth, 4);
+  assert.equal(auth.login(PW).ok, true);
+});
+
+test("5 failures lock for 15 minutes; correct password refused while locked", () => {
+  const { auth, clock } = setup();
+  fail(auth, 4);
+  assert.deepEqual(auth.login("sai-mat-khau-xxx"), { ok: false, locked: true });
+  assert.deepEqual(auth.login(PW), { ok: false, locked: true });
+  clock.t += 15 * MIN - 1;
+  assert.deepEqual(auth.login(PW), { ok: false, locked: true });
+  clock.t += 1;
+  assert.equal(auth.login(PW).ok, true);
+});
+
+test("failures during the lock do not move its end; counter restarts from zero after", () => {
+  const { auth, clock } = setup();
+  fail(auth, 5);
+  clock.t += 10 * MIN;
+  fail(auth, 3); // refused attempts must not extend the lock
+  clock.t += 5 * MIN;
+  fail(auth, 4); // lock is over: 4 fresh failures, not locked yet
+  assert.equal(auth.login(PW).ok, true);
+});
