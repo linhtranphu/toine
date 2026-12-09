@@ -752,3 +752,38 @@ test("tên group: không chạy chồng lên chính nó", async (t) => {
   assert.deepEqual(b.store.staleGroups(["g1"], NOW + 15 * MIN), ["g1"]); // lưu với now lúc bắt đầu
   assert.deepEqual(b.store.staleGroups(["g1"], NOW), []);
 });
+
+test("tên group: getGroupInfo trả về không có gridInfoMap → coi là lỗi, không ghi null đè cả lô", async (t) => {
+  const g = groupApi(ids45, { info: async () => ({}) });
+  const b = setup(t, { apiExtra: g.apiExtra });
+  t.mock.method(b.store, "setGroupName");
+  b.listener.emit("connected");
+  await flush();
+  assert.equal(g.calls.length, 1);
+  assert.equal(b.store.setGroupName.mock.callCount(), 0);
+  assert.deepEqual(b.errorLines(), ["không lấy được tên group"]);
+});
+
+test("tên group: stop trong lúc chờ getAllGroups → không đụng store, không log", async (t) => {
+  const hangs = [];
+  const b = setup(t, { apiExtra: { getAllGroups: () => new Promise((r) => hangs.push(r)), getGroupInfo: async () => ({ gridInfoMap: {} }) } });
+  t.mock.method(b.store, "setGroupName");
+  t.mock.method(b.store, "staleGroups");
+  b.listener.emit("connected");
+  await flush();
+  assert.equal(hangs.length, 1);
+  b.bot.stop();
+  hangs[0]({ gridVerMap: { g1: "1" } });
+  await flush();
+  assert.equal(b.store.staleGroups.mock.callCount(), 0);
+  assert.equal(b.store.setGroupName.mock.callCount(), 0);
+  assert.deepEqual(b.errorLines(), []);
+});
+
+test("getOwnId ném lỗi → tin uidFrom '0' vẫn được lưu với sender_id '0'", (t) => {
+  const b = setup(t, { apiExtra: { getOwnId: () => { throw new Error("x"); } } });
+  t.mock.method(b.store, "save");
+  b.listener.emit("message", fromZero("m1"));
+  assert.equal(b.store.count(), 1);
+  assert.equal(b.store.save.mock.calls[0].arguments[0].sender_id, "0");
+});

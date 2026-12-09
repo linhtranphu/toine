@@ -126,7 +126,7 @@ export function startBot({ api, store, notify, config, creds, exit, deps = {} })
     if (state.stopped) return;
     if (result === HUNG) return die(1, "đối soát treo quá 10 phút");
     if (result?.deaf) return die(1, `kết nối điếc: bù được ${result.inserted} tin lẽ ra phải nhận trực tiếp`);
-    if (!error) refreshNames(); // not awaited: never delays or changes what follows
+    if (!error) refreshNames().catch(() => {}); // not awaited: never delays or changes what follows
     if (result?.truncatedGroups?.length)
       notify(`bot đã ngừng quá 7 ngày: ${result.truncatedGroups.length} group có khoảng tin không lấy lại được`);
     const failed = error ? [] : result.failedGroups;
@@ -153,14 +153,18 @@ export function startBot({ api, store, notify, config, creds, exit, deps = {} })
     naming = true;
     try {
       const t = now();
-      const ids = store.staleGroups(Object.keys((await api.getAllGroups()).gridVerMap), t - 24 * 60 * MIN);
+      const all = await api.getAllGroups();
+      if (state.stopped) return; // after stop: the store may be closed, and nothing is logged
+      const ids = store.staleGroups(Object.keys(all.gridVerMap), t - 24 * 60 * MIN);
       for (let i = 0; i < ids.length; i += 20) {
         if (i) await sleep(1500); // the reconcile's page delay
+        if (state.stopped) return;
         const batch = ids.slice(i, i + 20);
         const info = await api.getGroupInfo(batch);
-        if (state.stopped) return; // the store may be closed
+        if (state.stopped) return;
+        if (typeof info?.gridInfoMap !== "object" || info.gridInfoMap === null) throw new Error("no gridInfoMap"); // never null a whole batch
         for (const id of batch)
-          store.setGroupName(id, info.removedsGroup?.includes(id) ? null : info.gridInfoMap?.[id]?.name ?? null, t);
+          store.setGroupName(id, info.removedsGroup?.includes(id) ? null : info.gridInfoMap[id]?.name ?? null, t);
       }
     } catch {
       console.error("không lấy được tên group");
