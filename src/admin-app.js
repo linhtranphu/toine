@@ -1,0 +1,58 @@
+import path from "node:path";
+import { readEnvFile } from "./env-file.js";
+import { createAuth } from "./admin-auth.js";
+import { createLoginSessions } from "./login-sessions.js";
+import { createAdminServer } from "./admin-server.js";
+import { checkCredential as realCheck } from "./claude.js";
+
+export function parseAdminArgs(argv) {
+  const out = { mode: "serve", local: false };
+  for (const a of argv) {
+    if (a === "--set-password") out.mode = "set-password";
+    else if (a === "--local") out.local = true;
+    else throw new Error(`tham số không hợp lệ: ${a}`);
+  }
+  return out;
+}
+
+export const adminEnvPath = (dataDir) => path.join(dataDir, "admin.env");
+
+const TUNNEL_HELP = `Thiết lập tunnel một lần (xem README, mục "Trang admin"):
+  cloudflared tunnel login
+  cloudflared tunnel create toine
+  cloudflared tunnel route dns toine chatbot.tplinh.io.vn
+rồi ghi TUNNEL_NAME và PUBLIC_URL vào file trên.`;
+
+// With --local, publicUrl is null: the caller fills it in after listen (the port is random).
+export function loadAdminSettings(dataDir, { local }) {
+  const file = adminEnvPath(dataDir);
+  const env = readEnvFile(file);
+  const get = (k) => env[k]?.trim();
+  const passwordHash = get("ADMIN_PASSWORD_HASH");
+  if (!passwordHash) throw new Error(`thiếu ADMIN_PASSWORD_HASH trong ${file}. Chạy: npm run admin -- --set-password`);
+  const claudeBin = get("CLAUDE_BIN") || "claude";
+  if (local) return { passwordHash, publicUrl: null, tunnelName: null, claudeBin };
+  const tunnelName = get("TUNNEL_NAME");
+  if (!tunnelName) throw new Error(`thiếu TUNNEL_NAME trong ${file}.\n${TUNNEL_HELP}`);
+  const publicUrl = get("PUBLIC_URL");
+  if (!publicUrl) throw new Error(`thiếu PUBLIC_URL trong ${file}.\n${TUNNEL_HELP}`);
+  if (!/^https:\/\/[^/?#\s]+$/.test(publicUrl) || !URL.canParse(publicUrl)) {
+    throw new Error(`PUBLIC_URL phải bắt đầu bằng https:// và chỉ gồm tên miền, không có đường dẫn, dấu / ở cuối hay tham số (trong ${file})`);
+  }
+  return { passwordHash, publicUrl, tunnelName, claudeBin };
+}
+
+// deps: { startLogin, checkCredential } (injected by tests; admin.js passes the real startLogin).
+export function buildAdmin({ dataDir, settings, deps }) {
+  const auth = createAuth({ passwordHash: settings.passwordHash });
+  const sessions = createLoginSessions({ startLogin: deps.startLogin });
+  const server = createAdminServer({
+    dataDir,
+    publicUrl: () => settings.publicUrl, // read per request: --local sets it after listen
+    auth,
+    sessions,
+    checkCredential: deps.checkCredential ?? realCheck,
+    claudeBin: settings.claudeBin,
+  });
+  return { server, sessions };
+}

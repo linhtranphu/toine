@@ -59,6 +59,68 @@ Xem log: `pm2 logs <tên>`. Dừng: `pm2 stop <tên>`.
 
 Sau khi bot thoát mã 2 (cần login lại): chạy lại phần *Đăng nhập* rồi `pm2 restart <tên>`.
 
+## Trang admin
+
+Trang web (sau Cloudflare Tunnel) để thêm đối tác, lưu thông tin Claude và tạo link QR đăng nhập Zalo mà không cần gõ lệnh. Lệnh: `npm run admin`.
+
+### Thiết lập một lần (trên máy chạy bot, ví dụ Termux)
+
+1. Cài và tạo tunnel (thay `chatbot.tplinh.io.vn` và `toine` bằng tên miền và tên tunnel của bạn):
+
+   ```sh
+   pkg install cloudflared        # Termux
+   cloudflared tunnel login
+   cloudflared tunnel create toine
+   cloudflared tunnel route dns toine chatbot.tplinh.io.vn
+   ```
+
+2. Tạo file `${DATA_DIR:-tenants}/admin.env` (đã nằm trong `tenants/` nên không bị commit):
+
+   ```
+   TUNNEL_NAME=toine
+   PUBLIC_URL=https://chatbot.tplinh.io.vn
+   # CLAUDE_BIN=/đường/dẫn/tới/wrapper   # tùy chọn, xem bên dưới
+   ```
+
+   `PUBLIC_URL` phải bắt đầu bằng `https://`, chỉ gồm tên miền (không có `/` ở cuối, không có đường dẫn).
+
+3. Đặt mật khẩu (nhập hai lần, không hiện trên màn hình, ít nhất 12 ký tự; chỉ chạy trong terminal):
+
+   ```sh
+   npm run admin -- --set-password
+   ```
+
+   Lệnh ghi `ADMIN_PASSWORD_HASH` (mã băm, không phải mật khẩu) vào `admin.env`. Chạy lại lệnh này để đổi mật khẩu.
+
+### Chạy
+
+Từ thư mục gốc của repo, trong cùng shell đã đặt `DATA_DIR`:
+
+```sh
+pm2 start npm --name admin -- run admin
+pm2 save
+```
+
+Lệnh in `Trang admin: <PUBLIC_URL>/admin`. Nếu `cloudflared` thoát hoặc chưa được cài, lệnh thoát mã 1 và pm2 tự chạy lại; thiếu cấu hình thì thoát mã 2 kèm lệnh sửa. Thử trên máy cục bộ, không tunnel: `npm run admin -- --local` (chỉ cần `ADMIN_PASSWORD_HASH`; in địa chỉ `http://127.0.0.1:<cổng>/admin`).
+
+### Trang làm được và không làm được
+
+- Làm được: thêm đối tác; lưu token Pro hoặc API key của Claude cho từng đối tác (được kiểm tra trước khi lưu); tạo link QR để đối tác tự quét, rồi bạn xác nhận tài khoản và lưu phiên Zalo.
+- Không làm được: khởi động hay dừng bot. Sau khi lưu phiên mới, vẫn phải chạy tay `pm2 restart <tên>` (trang hiện sẵn lệnh này).
+
+### Lấy token Pro
+
+Trên máy có Claude Code, đăng nhập bằng tài khoản Pro rồi chạy `claude setup-token`. Token bắt đầu bằng `sk-ant-oat`, hiệu lực một năm. Chỉ dán token vào trang admin, không gửi qua chat hay lưu ở nơi khác.
+
+### `CLAUDE_BIN`
+
+Mặc định trang gọi `claude`. Nếu Claude Code chạy trong `proot-distro` trên Termux, viết một script wrapper chạy `claude` trong đó rồi đặt `CLAUDE_BIN` là đường dẫn script.
+
+### Giới hạn đã biết
+
+- Token Pro chỉ dành cho việc dùng của chính chủ tài khoản admin; không dùng token Pro của người khác cho đối tác.
+- `claude setup-token` đôi khi báo lỗi 401 dù token vẫn đúng; nếu trang báo "token bị từ chối", thử tạo lại token rồi lưu lại.
+
 ## Mã thoát
 
 | Mã | Ý nghĩa | pm2 |

@@ -1,0 +1,96 @@
+process.umask(0o077);
+
+// Exit codes: 0 graceful stop, 1 transient (pm2 restarts), 2 needs a human (bad settings, bad input).
+import readline from "node:readline";
+import { Writable } from "node:stream";
+import { Zalo } from "zca-js";
+import { loadConfig } from "./config.js";
+import { qrLogin } from "./qr-login.js";
+import { hashPassword } from "./admin-auth.js";
+import { updateEnvFile } from "./env-file.js";
+import { parseAdminArgs, loadAdminSettings, buildAdmin, adminEnvPath } from "./admin-app.js";
+import { startTunnel } from "./tunnel.js";
+
+const dataDir = process.env.DATA_DIR ?? "tenants";
+
+// Reads one line with echo off: readline writes to a stream that drops everything while we wait for the answer.
+function askHidden(question) {
+  return new Promise((resolve) => {
+    let muted = false;
+    const output = new Writable({ write(chunk, enc, cb) { if (!muted) process.stdout.write(chunk, enc); cb(); } });
+    const rl = readline.createInterface({ input: process.stdin, output, terminal: true });
+    let answer = null;
+    rl.on("close", () => { process.stdout.write("\n"); resolve(answer); });
+    process.stdout.write(question);
+    muted = true;
+    rl.question("", (a) => { answer = a; rl.close(); });
+  });
+}
+
+async function setPassword() {
+  if (!process.stdin.isTTY) throw new Error("cần chạy trong terminal để nhập mật khẩu");
+  const first = await askHidden("Mật khẩu admin (ít nhất 12 ký tự): ");
+  const second = first === null ? null : await askHidden("Nhập lại mật khẩu: ");
+  if (first === null || second === null) throw new Error("đã hủy");
+  if (first !== second) throw new Error("hai lần nhập không khớp");
+  updateEnvFile(adminEnvPath(dataDir), { ADMIN_PASSWORD_HASH: hashPassword(first) });
+  console.log("đã đặt mật khẩu admin");
+}
+
+let args;
+try {
+  args = parseAdminArgs(process.argv.slice(2));
+  if (args.mode === "set-password") {
+    await setPassword();
+    process.exit(0);
+  }
+} catch (e) {
+  console.error(e.message); // our own messages: no values, and describeError would cut the setup hint at 200 chars
+  process.exit(2);
+}
+
+let settings;
+try {
+  settings = loadAdminSettings(dataDir, { local: args.local });
+} catch (e) {
+  console.error(e.message); // our own messages: no values, and describeError would cut the setup hint at 200 chars
+  process.exit(2);
+}
+
+const startLogin = ({ tenant, page, confirm }) => {
+  const config = loadConfig(tenant, dataDir);
+  return qrLogin({
+    zalo: new Zalo({ checkUpdate: false, logging: false }), // zca-js's logger prints raw errors that can hold the cookie
+    qrPath: config.qrPath,
+    credentialsPath: config.credentialsPath,
+    page,
+    confirm,
+  });
+};
+
+const { server, sessions } = buildAdmin({ dataDir, settings, deps: { startLogin } });
+await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
+const { port } = server.address();
+if (args.local) settings.publicUrl = `http://127.0.0.1:${port}`;
+
+let tunnel = null;
+function shutdown(code) {
+  tunnel?.stop();
+  sessions.stop();
+  server.closeAllConnections();
+  server.close();
+  process.exit(code);
+}
+for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => shutdown(0));
+
+if (!args.local) {
+  tunnel = startTunnel({
+    name: settings.tunnelName,
+    port,
+    onExit: (reason) => {
+      console.error(`tunnel dừng: ${reason}`);
+      shutdown(1);
+    },
+  });
+}
+console.log(`Trang admin: ${settings.publicUrl}/admin`);

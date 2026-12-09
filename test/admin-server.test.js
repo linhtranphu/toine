@@ -443,3 +443,22 @@ test("request HTTP hỏng → 400 kèm header bảo mật", async (t) => {
   assert.match(raw, /Cache-Control: no-store/);
   assert.match(raw, /Content-Security-Policy: default-src 'none'/);
 });
+
+test("publicUrl là hàm: origin được tính lại ở mỗi request", async (t) => {
+  let url = "https://truoc.example.test";
+  const sessions = createLoginSessions({ startLogin: () => new Promise(() => {}) });
+  const server = createAdminServer({
+    dataDir: os.tmpdir(), publicUrl: () => url, sessions, checkCredential: async () => ({ ok: true }),
+    auth: createAuth({ passwordHash: HASH }),
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  t.after(async () => { sessions.stop(); server.closeAllConnections(); await new Promise((r) => server.close(r)); });
+  const post = (origin) => fetch(`http://127.0.0.1:${server.address().port}/admin/login`, {
+    method: "POST", redirect: "manual", headers: { origin, "content-type": "application/x-www-form-urlencoded" }, body: "password=sai",
+  }).then((r) => r.status);
+  assert.equal(await post("https://truoc.example.test"), 303);
+  assert.equal(await post("http://127.0.0.1:5555"), 403);
+  url = "http://127.0.0.1:5555";
+  assert.equal(await post("http://127.0.0.1:5555"), 303);
+  assert.equal(await post("https://truoc.example.test"), 403);
+});

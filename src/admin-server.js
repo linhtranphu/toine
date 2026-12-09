@@ -100,8 +100,9 @@ ${notice(msg)}<form method="post" action="/admin/login">
 <button>Đăng nhập</button></form>`);
 
 export function createAdminServer({ dataDir, publicUrl, auth, sessions, checkCredential, claudeBin = "claude" }) {
-  const origin = new URL(publicUrl).origin;
-  const linkBase = publicUrl.replace(/\/+$/, "");
+  // publicUrl may be a function: with --local the port is known only after listen.
+  const base = () => (typeof publicUrl === "function" ? publicUrl() : publicUrl);
+  const linkBase = () => base().replace(/\/+$/, "");
 
   // Percent-decoded, validated name of an existing tenant, or null.
   const tenantFrom = (segment) => {
@@ -119,7 +120,7 @@ export function createAdminServer({ dataDir, publicUrl, auth, sessions, checkCre
       : "chưa có";
     let login = s ? esc(STATE_TEXT[s.state] ?? "") : "";
     if (s?.token) {
-      const link = `${linkBase}/q/${s.token}`;
+      const link = `${linkBase()}/q/${s.token}`;
       login += `<br>Link: <a href="${esc(link)}">${esc(link)}</a>`;
     }
     if (s?.state === "confirming") {
@@ -208,7 +209,7 @@ setInterval(async () => {
   async function handle(req, res) {
     const [p, query = ""] = (req.url ?? "").split(/\?(.*)/s);
     if (req.method === "POST") {
-      if (req.headers.origin !== origin) return send(res, 403); // before any other work
+      if (req.headers.origin !== new URL(base()).origin) return send(res, 403); // before any other work
       return post(req, res, p);
     }
     if (req.method !== "GET") return send(res, 404);

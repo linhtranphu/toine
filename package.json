@@ -9,6 +9,7 @@
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning src/run.js",
     "login": "node --disable-warning=ExperimentalWarning src/login.js",
+    "admin": "node --disable-warning=ExperimentalWarning src/admin.js",
     "test": "node --disable-warning=ExperimentalWarning --test"
   },
   "dependencies": {
