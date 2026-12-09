@@ -74,7 +74,9 @@ const { port } = server.address();
 if (args.local) settings.publicUrl = `http://127.0.0.1:${port}`;
 
 let tunnel = null;
+let announce = null;
 function shutdown(code) {
+  clearTimeout(announce);
   tunnel?.stop();
   sessions.stop();
   server.closeAllConnections();
@@ -93,4 +95,6 @@ if (!args.local) {
     },
   });
 }
-console.log(`Trang admin: ${settings.publicUrl}/admin`);
+const announceUrl = () => console.log(`Trang admin: ${settings.publicUrl}/admin`);
+if (args.local) announceUrl();
+else announce = setTimeout(announceUrl, 1000).unref(); // onExit (e.g. cloudflared missing) exits first, so a dead tunnel is never announced

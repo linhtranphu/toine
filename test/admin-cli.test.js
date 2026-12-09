@@ -84,3 +84,18 @@ test("buildAdmin kiểu --local: nghe cổng ngẫu nhiên, publicUrl điền sa
   assert.equal(ok.headers.get("location"), "/admin");
   assert.match(ok.headers.get("set-cookie"), /^sid=[0-9a-f]{64};/);
 });
+
+test("loadAdminSettings: TUNNEL_NAME hợp lệ / không hợp lệ", (t) => {
+  for (const ok of ["toine", "a", "toine-1", "to.ine_2", "9x"]) {
+    const d = tmp(t);
+    write(d, { ...FULL, TUNNEL_NAME: ok });
+    assert.equal(loadAdminSettings(d, { local: false }).tunnelName, ok);
+  }
+  for (const bad of ["--help", "-x", "--token=abc", "a b", "a;b", ".x"]) {
+    const d = tmp(t);
+    write(d, { ...FULL, TUNNEL_NAME: null });
+    fs.appendFileSync(path.join(d, "admin.env"), `TUNNEL_NAME="${bad}"
+`); // raw: updateEnvFile would refuse a space
+    assert.throws(() => loadAdminSettings(d, { local: false }), /TUNNEL_NAME không hợp lệ/, bad);
+  }
+});

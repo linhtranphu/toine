@@ -97,11 +97,11 @@ Trang web (sau Cloudflare Tunnel) để thêm đối tác, lưu thông tin Claud
 Từ thư mục gốc của repo, trong cùng shell đã đặt `DATA_DIR`:
 
 ```sh
-pm2 start npm --name admin -- run admin
+pm2 start npm --name admin --exp-backoff-restart-delay=5000 --stop-exit-codes 2 -- run admin
 pm2 save
 ```
 
-Lệnh in `Trang admin: <PUBLIC_URL>/admin`. Nếu `cloudflared` thoát hoặc chưa được cài, lệnh thoát mã 1 và pm2 tự chạy lại; thiếu cấu hình thì thoát mã 2 kèm lệnh sửa. Thử trên máy cục bộ, không tunnel: `npm run admin -- --local` (chỉ cần `ADMIN_PASSWORD_HASH`; in địa chỉ `http://127.0.0.1:<cổng>/admin`).
+Lệnh in `Trang admin: <PUBLIC_URL>/admin`. Nếu `cloudflared` thoát hoặc chưa được cài, lệnh thoát mã 1 và pm2 chạy lại sau độ trễ tăng dần; thiếu hoặc sai cấu hình thì thoát mã 2 kèm lệnh sửa và pm2 không chạy lại (sửa xong thì `pm2 restart admin`). Lệnh không in đầu ra của `cloudflared`; khi nó báo cloudflared đã thoát, chạy tay `cloudflared tunnel run toine` để xem nguyên nhân. Thử trên máy cục bộ, không tunnel: `npm run admin -- --local` (chỉ cần `ADMIN_PASSWORD_HASH`; in địa chỉ `http://127.0.0.1:<cổng>/admin`).
 
 ### Trang làm được và không làm được
 

@@ -3,6 +3,7 @@ import { readEnvFile } from "./env-file.js";
 import { createAuth } from "./admin-auth.js";
 import { createLoginSessions } from "./login-sessions.js";
 import { createAdminServer } from "./admin-server.js";
+import { TUNNEL_NAME_RE } from "./tunnel.js";
 import { checkCredential as realCheck } from "./claude.js";
 
 export function parseAdminArgs(argv) {
@@ -34,6 +35,7 @@ export function loadAdminSettings(dataDir, { local }) {
   if (local) return { passwordHash, publicUrl: null, tunnelName: null, claudeBin };
   const tunnelName = get("TUNNEL_NAME");
   if (!tunnelName) throw new Error(`thiếu TUNNEL_NAME trong ${file}.\n${TUNNEL_HELP}`);
+  if (!TUNNEL_NAME_RE.test(tunnelName)) throw new Error(`TUNNEL_NAME không hợp lệ (chỉ chữ, số, . _ -, không bắt đầu bằng - hoặc .) trong ${file}`);
   const publicUrl = get("PUBLIC_URL");
   if (!publicUrl) throw new Error(`thiếu PUBLIC_URL trong ${file}.\n${TUNNEL_HELP}`);
   if (!/^https:\/\/[^/?#\s]+$/.test(publicUrl) || !URL.canParse(publicUrl)) {

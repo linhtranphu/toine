@@ -45,3 +45,19 @@ test("stop() kill tiến trình và không gọi onExit nữa", () => {
   f.child.emit("exit", null, "SIGTERM");
   assert.deepEqual(reasons, []);
 });
+
+test("tín hiệu → báo tên tín hiệu, không phải mã null", () => {
+  const f = fake();
+  const reasons = [];
+  startTunnel({ name: "t", port: 1, spawn: f.spawn, onExit: (r) => reasons.push(r) });
+  f.child.emit("exit", null, "SIGKILL");
+  assert.deepEqual(reasons, ["cloudflared đã thoát (tín hiệu SIGKILL)"]);
+});
+
+test("tên tunnel không hợp lệ: throw trước khi spawn", () => {
+  for (const name of ["--help", "-x", "a b", "", undefined]) {
+    const f = fake();
+    assert.throws(() => startTunnel({ name, port: 1, spawn: f.spawn, onExit() {} }), /TUNNEL_NAME/);
+    assert.equal(f.calls.length, 0);
+  }
+});
