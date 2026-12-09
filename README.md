@@ -84,13 +84,15 @@ Trang web (sau Cloudflare Tunnel) để thêm đối tác, lưu thông tin Claud
 
    `PUBLIC_URL` phải bắt đầu bằng `https://`, chỉ gồm tên miền (không có `/` ở cuối, không có đường dẫn).
 
+   `DATA_DIR` phải nằm trên bộ nhớ riêng của Termux (ví dụ trong `$HOME`), không phải `/sdcard`: ở đó không đặt được quyền file, nên token và phiên Zalo sẽ đọc được bởi ứng dụng khác.
+
 3. Đặt mật khẩu (nhập hai lần, không hiện trên màn hình, ít nhất 12 ký tự; chỉ chạy trong terminal):
 
    ```sh
    npm run admin -- --set-password
    ```
 
-   Lệnh ghi `ADMIN_PASSWORD_HASH` (mã băm, không phải mật khẩu) vào `admin.env`. Chạy lại lệnh này để đổi mật khẩu.
+   Lệnh ghi `ADMIN_PASSWORD_HASH` (mã băm, không phải mật khẩu) vào `admin.env`. Chạy lại lệnh này để đổi mật khẩu, rồi chạy `pm2 restart admin` (mật khẩu mới chỉ có hiệu lực sau khi khởi động lại; việc này cũng đăng xuất mọi người và hủy các link QR đang dở).
 
 ### Chạy
 
@@ -101,12 +103,13 @@ pm2 start npm --name admin --exp-backoff-restart-delay=5000 --stop-exit-codes 2 
 pm2 save
 ```
 
-Lệnh in `Trang admin: <PUBLIC_URL>/admin`. Nếu `cloudflared` thoát hoặc chưa được cài, lệnh thoát mã 1 và pm2 chạy lại sau độ trễ tăng dần; thiếu hoặc sai cấu hình thì thoát mã 2 kèm lệnh sửa và pm2 không chạy lại (sửa xong thì `pm2 restart admin`). Lệnh không in đầu ra của `cloudflared`; khi nó báo cloudflared đã thoát, chạy tay `cloudflared tunnel run toine` để xem nguyên nhân. Thử trên máy cục bộ, không tunnel: `npm run admin -- --local` (chỉ cần `ADMIN_PASSWORD_HASH`; in địa chỉ `http://127.0.0.1:<cổng>/admin`).
+Lệnh in `Trang admin: <PUBLIC_URL>/admin`. Nếu `cloudflared` thoát hoặc chưa được cài, lệnh thoát mã 1 và pm2 chạy lại sau độ trễ tăng dần; thiếu hoặc sai cấu hình thì thoát mã 2 kèm lệnh sửa và pm2 không chạy lại (sửa xong thì `pm2 restart admin`). Lệnh không in đầu ra của `cloudflared`; khi nó báo cloudflared đã thoát, chạy tay `cloudflared tunnel run toine` để xem nguyên nhân. Khi lệnh báo "chưa cài cloudflared", cài bằng `pkg install cloudflared`. Nếu sau một lần node bị sập mà trang lúc được lúc không, có thể còn một `cloudflared` cũ trỏ vào cổng đã chết: chạy `pkill cloudflared` rồi `pm2 restart admin`. Thử trên máy cục bộ, không tunnel: `npm run admin -- --local` (chỉ cần `ADMIN_PASSWORD_HASH`; in địa chỉ `http://127.0.0.1:<cổng>/admin`).
 
 ### Trang làm được và không làm được
 
 - Làm được: thêm đối tác; lưu token Pro hoặc API key của Claude cho từng đối tác (được kiểm tra trước khi lưu); tạo link QR để đối tác tự quét, rồi bạn xác nhận tài khoản và lưu phiên Zalo.
 - Không làm được: khởi động hay dừng bot. Sau khi lưu phiên mới, vẫn phải chạy tay `pm2 restart <tên>` (trang hiện sẵn lệnh này).
+- Sai mật khẩu 5 lần thì đăng nhập admin bị khóa 15 phút (log ghi một dòng). Ai biết địa chỉ trang cũng có thể cố tình gây khóa; `pm2 restart admin` gỡ khóa ngay. Cách chặn tận gốc là đặt Cloudflare Access trước `/admin`.
 
 ### Lấy token Pro
 
@@ -114,12 +117,12 @@ Trên máy có Claude Code, đăng nhập bằng tài khoản Pro rồi chạy `
 
 ### `CLAUDE_BIN`
 
-Mặc định trang gọi `claude`. Nếu Claude Code chạy trong `proot-distro` trên Termux, viết một script wrapper chạy `claude` trong đó rồi đặt `CLAUDE_BIN` là đường dẫn script.
+Mặc định trang gọi `claude`. Nếu Claude Code chạy trong `proot-distro` trên Termux, viết một script wrapper chạy `claude` trong đó rồi đặt `CLAUDE_BIN` là đường dẫn script. Wrapper phải chuyển nguyên biến môi trường (token nằm trong `CLAUDE_CODE_OAUTH_TOKEN`, thư mục cấu hình trong `CLAUDE_CONFIG_DIR`) vào bên trong, và không được đặt token lên dòng lệnh (ai xem danh sách tiến trình cũng đọc được).
 
 ### Giới hạn đã biết
 
 - Token Pro chỉ dành cho việc dùng của chính chủ tài khoản admin; không dùng token Pro của người khác cho đối tác.
-- `claude setup-token` đôi khi báo lỗi 401 dù token vẫn đúng; nếu trang báo "token bị từ chối", thử tạo lại token rồi lưu lại.
+- Có báo cáo rằng một số phiên bản Claude Code từ chối (lỗi 401) token tạo bằng `claude setup-token` khi chạy `claude -p`. Nếu trang báo "token bị từ chối", tạo lại token có thể không giúp được; hãy cập nhật Claude Code, hoặc dùng API key thay cho token.
 
 ## Mã thoát
 
