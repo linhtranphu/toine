@@ -2,10 +2,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { parseEnv } from "node:util";
 
+export const isTenantName = (s) => typeof s === "string" && s.length <= 64 && /^[a-z0-9_-]+$/i.test(s);
+
 const REQUIRED = ["HEALTHCHECK_URL"];
 
 export function loadConfig(tenantName, dataDir = process.env.DATA_DIR ?? "tenants") {
-  if (typeof tenantName !== "string" || !/^[a-z0-9_-]+$/i.test(tenantName))
+  if (!isTenantName(tenantName))
     throw new Error(`tên đối tác không hợp lệ: ${JSON.stringify(tenantName)}`);
   const dir = path.join(dataDir, tenantName);
   const envPath = path.join(dir, ".env");
