@@ -123,10 +123,15 @@ test("toRow: ts rỗng, bằng 0, âm hoặc không phải số thì null", () =
 const withFile = (fn) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "perm-"));
   const file = path.join(dir, "m.sqlite");
-  try { fn(file); } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  const opened = [];
+  const open = () => { const st = openStore(file); opened.push(st); return st; };
+  try { fn(file, open); } finally {
+    for (const st of opened) try { st.close(); } catch {} // a failed assertion must not leave the file locked
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 };
-test("canAsk: đúng group, '*', group khác, người lạ", () => withFile((file) => {
-  const st = openStore(file);
+test("canAsk: đúng group, '*', group khác, người lạ", () => withFile((file, open) => {
+  const st = open();
   const raw = new DatabaseSync(file);
   raw.prepare("INSERT INTO permissions (user_id, group_id) VALUES (?, ?)").run("u1", "g1");
   raw.prepare("INSERT INTO permissions (user_id, group_id) VALUES (?, ?)").run("u2", "*");
@@ -135,7 +140,6 @@ test("canAsk: đúng group, '*', group khác, người lạ", () => withFile((fi
   assert.equal(st.canAsk("u1", "g2"), false);
   assert.equal(st.canAsk("u2", "g9"), true);
   assert.equal(st.canAsk("u3", "g1"), false);
-  st.close();
 }));
 test("recentTexts: loại group khác, tin thu hồi, text null, tin cũ; sắp theo ts rồi msg_id", () => {
   const save = (id, o) => s.save(toRow(msg(id, o)), "live");
@@ -155,18 +159,36 @@ test("staleGroups và setGroupName", () => {
   s.setGroupName("b", null, 300);
   assert.deepEqual(s.staleGroups(["a", "b"], 100), []);
   assert.deepEqual(s.staleGroups([], 100), []);
+  s.setGroupName("d", "x", 100);
+  assert.deepEqual(s.staleGroups(["d"], 100), []); // updated_ts = mốc thì chưa cũ
 });
-test("mở lại DB giai đoạn 1 chỉ có messages và sync: thêm bảng mới, giữ dòng cũ", () => withFile((file) => {
+test("setGroupName ghi đúng name và updated_ts; gọi lần hai ghi đè; null được lưu", () => withFile((file, open) => {
+  const st = open();
+  const raw = new DatabaseSync(file);
+  const row = (id) => raw.prepare("SELECT name, updated_ts FROM groups WHERE group_id = ?").get(id);
+  try {
+    st.setGroupName("a", "Nhóm A", 10);
+    assert.deepEqual({ ...row("a") }, { name: "Nhóm A", updated_ts: 10 });
+    st.setGroupName("a", "Nhóm B", 20);
+    assert.deepEqual({ ...row("a") }, { name: "Nhóm B", updated_ts: 20 });
+    st.setGroupName("n", null, 30);
+    assert.deepEqual({ ...row("n") }, { name: null, updated_ts: 30 });
+    st.setGroupName("a", null, 40);
+    assert.deepEqual({ ...row("a") }, { name: null, updated_ts: 40 });
+  } finally { raw.close(); }
+}));
+test("mở lại DB giai đoạn 1 chỉ có messages và sync: thêm bảng mới, giữ dòng cũ", () => withFile((file, open) => {
   const old = new DatabaseSync(file);
   old.exec(`CREATE TABLE messages (group_id TEXT, msg_id TEXT, sender_id TEXT, sender_name TEXT, ts INTEGER, type TEXT,
     text TEXT, raw TEXT NOT NULL, undone INTEGER NOT NULL DEFAULT 0, source TEXT NOT NULL, PRIMARY KEY (group_id, msg_id));
     CREATE TABLE sync (group_id TEXT PRIMARY KEY, verified_ts INTEGER NOT NULL);
-    INSERT INTO messages (group_id, msg_id, ts, text, raw, source) VALUES ('g1', '1', 10, 'cũ', '{}', 'live');`);
+    INSERT INTO messages (group_id, msg_id, ts, text, raw, source) VALUES ('g1', '1', 10, 'cũ', '{}', 'live');
+    INSERT INTO sync (group_id, verified_ts) VALUES ('g1', 99);`);
   old.close();
-  const st = openStore(file);
+  const st = open();
   assert.equal(st.count(), 1);
+  assert.equal(st.verifiedTs("g1"), 99);
   assert.equal(st.canAsk("u", "g1"), false);
   assert.equal(st.recentTexts("g1", 0).length, 1);
   st.setGroupName("g1", "N", 5);
-  st.close();
 }));
