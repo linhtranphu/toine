@@ -4,6 +4,8 @@ import { reconcile as realReconcile } from "./reconcile.js";
 import { toRow as realToRow, backupIfDue as realBackupIfDue } from "./store.js";
 import { saveCredentials as realSaveCredentials } from "./session.js";
 import { describeError as realDescribeError } from "./describe-error.js";
+import { createAsker as realCreateAsker } from "./ask.js";
+import { askClaude as realAskClaude } from "./claude.js";
 import fs from "node:fs";
 
 const MIN = 60_000;
@@ -23,7 +25,24 @@ export function startBot({ api, store, notify, config, creds, exit, deps = {} })
     describeError = realDescribeError,
     sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
     stat = (p) => fs.statSync(p, { throwIfNoEntry: false }),
+    createAsker = realCreateAsker,
+    askClaude = realAskClaude,
+    now = () => Date.now(),
   } = deps;
+
+  const asker = createAsker({
+    api, store, notify, now,
+    askClaude: (o) => askClaude({ ...o, envPath: config.envPath, configDir: config.claudeConfigDir, adminEnvPath: config.adminEnvPath }),
+  });
+
+  // zca-js gives the bot's own messages uidFrom "0"
+  const toRowOwn = (m) => {
+    const r = toRow(m);
+    if (r?.sender_id === "0") {
+      try { r.sender_id = String(api.getOwnId()); } catch { /* keep "0": storing comes first */ }
+    }
+    return r;
+  };
 
   const state = { connected: false, reconcileOk: false, gapPossible: true, stopped: false };
   const intervals = [];
@@ -35,6 +54,7 @@ export function startBot({ api, store, notify, config, creds, exit, deps = {} })
   let rerun = false;
   let failures = 0;
   let dying = null;
+  let naming = false;
 
   function clearTimers() {
     intervals.forEach(clearInterval);
@@ -95,7 +115,7 @@ export function startBot({ api, store, notify, config, creds, exit, deps = {} })
     let result, error;
     try {
       result = await Promise.race([
-        reconcile({ api, store, toRow, live, sleep }),
+        reconcile({ api, store, toRow: toRowOwn, live, sleep }),
         new Promise((r) => { deadlineTimer = setTimeout(() => r(HUNG), 10 * MIN); }),
       ]);
     } catch (e) {
@@ -106,6 +126,7 @@ export function startBot({ api, store, notify, config, creds, exit, deps = {} })
     if (state.stopped) return;
     if (result === HUNG) return die(1, "đối soát treo quá 10 phút");
     if (result?.deaf) return die(1, `kết nối điếc: bù được ${result.inserted} tin lẽ ra phải nhận trực tiếp`);
+    if (!error) refreshNames(); // not awaited: never delays or changes what follows
     if (result?.truncatedGroups?.length)
       notify(`bot đã ngừng quá 7 ngày: ${result.truncatedGroups.length} group có khoảng tin không lấy lại được`);
     const failed = error ? [] : result.failedGroups;
@@ -124,6 +145,28 @@ export function startBot({ api, store, notify, config, creds, exit, deps = {} })
       for (const f of failed) console.error(`[bot]   group ${f.groupId}: ${f.error}`);
     }
     if (failures === 3) notify("đối soát thất bại 3 lần liên tiếp: " + (error ? describeError(error) : failed[0].error));
+  }
+
+  // Names of groups not refreshed for 24h, 20 per call. Never rejects, never overlaps (a call during a run is skipped).
+  async function refreshNames() {
+    if (naming) return;
+    naming = true;
+    try {
+      const t = now();
+      const ids = store.staleGroups(Object.keys((await api.getAllGroups()).gridVerMap), t - 24 * 60 * MIN);
+      for (let i = 0; i < ids.length; i += 20) {
+        if (i) await sleep(1500); // the reconcile's page delay
+        const batch = ids.slice(i, i + 20);
+        const info = await api.getGroupInfo(batch);
+        if (state.stopped) return; // the store may be closed
+        for (const id of batch)
+          store.setGroupName(id, info.removedsGroup?.includes(id) ? null : info.gridInfoMap?.[id]?.name ?? null, t);
+      }
+    } catch {
+      console.error("không lấy được tên group");
+    } finally {
+      naming = false;
+    }
   }
 
   // Never overlaps: a trigger during a run causes exactly one more run right after it.
@@ -151,10 +194,12 @@ export function startBot({ api, store, notify, config, creds, exit, deps = {} })
 
   on("message", (msg) => {
     if (msg?.type !== GROUP) return;
-    const r = toRow(msg);
+    const r = toRowOwn(msg);
     if (!r) return console.error(`[bot] bỏ qua một tin nhóm không có msgId (group ${msg.threadId})`);
     if (r.undoOf) store.markUndone(r.group_id, r.undoOf);
-    else store.save(r, "live");
+    else if (store.save(r, "live")) {
+      try { asker.consider(msg, r); } catch { /* the message is stored; the asker must not reach the handler */ }
+    }
   });
 
   on("undo", (undo) => {

@@ -19,7 +19,9 @@ const groupMsg = (id, { g = "g1", content = "tin", msgType = "webchat" } = {}) =
 
 // reconcile: a function, or omitted for one that records `live` and succeeds at once
 // stat: fake fs.statSync for credentials.json; the default says the file does not exist.
-function setup(t, { reconcile, saveCredentials, backupIfDue, stat, notifyHangs = false } = {}) {
+// apiExtra: extra/overriding fake api methods. consider: the fake asker's consider (default records its calls).
+// sleep records its ms and resolves at once.
+function setup(t, { reconcile, saveCredentials, backupIfDue, stat, notifyHangs = false, apiExtra = {}, consider } = {}) {
   t.mock.timers.enable({ apis: ["setInterval", "setTimeout", "Date"], now: NOW });
   t.mock.method(console, "log", () => {});
   const errors = t.mock.method(console, "error", () => {});
@@ -34,6 +36,7 @@ function setup(t, { reconcile, saveCredentials, backupIfDue, stat, notifyHangs =
     getContext: () => ({ secretKey: "bí mật", settings: { features: { socket: { ping_interval: 30000 } } } }),
     getAllGroups: async () => ({ gridVerMap: {} }),
     getCloudMessage: async () => ({ groupMsgs: [], hasMore: 0 }),
+    ...apiExtra,
   };
   const store = openStore(":memory:");
   const failures = [];
@@ -44,9 +47,16 @@ function setup(t, { reconcile, saveCredentials, backupIfDue, stat, notifyHangs =
   const runs = [];
   const saves = [];
   const backups = [];
+  const considers = [];
+  const askerArgs = [];
+  const claudeCalls = [];
+  const sleeps = [];
   const bot = startBot({
     api, store, notify,
-    config: { credentialsPath: "/d/credentials.json", backupDir: "/d/backups", healthcheckUrl: "https://hc/secret" },
+    config: {
+      credentialsPath: "/d/credentials.json", backupDir: "/d/backups", healthcheckUrl: "https://hc/secret",
+      envPath: "/d/.env", claudeConfigDir: "/d/claude", adminEnvPath: "/a/.env",
+    },
     creds: { cookie: [], imei: "imei-1", userAgent: "ua-1" },
     exit: (code) => exits.push(code),
     deps: {
@@ -54,12 +64,18 @@ function setup(t, { reconcile, saveCredentials, backupIfDue, stat, notifyHangs =
       saveCredentials: saveCredentials ?? ((p, c) => saves.push([p, c])),
       backupIfDue: backupIfDue ?? ((...a) => backups.push(a)),
       stat: stat ?? (() => undefined),
+      sleep: async (ms) => { sleeps.push(ms); },
+      askClaude: async (o) => { claudeCalls.push(o); return "đáp"; },
+      createAsker: (o) => { askerArgs.push(o); return { consider: consider ?? ((m, r) => considers.push([m, r])) }; },
     },
   });
   t.after(() => bot.stop());
   const heartbeats = () => oks.filter((x) => x === "").length;
   const errorLines = () => errors.mock.calls.map((c) => c.arguments.join(" "));
-  return { bot, api, listener, store, failures, oks, exits, runs, saves, backups, heartbeats, errorLines };
+  return {
+    bot, api, listener, store, failures, oks, exits, runs, saves, backups, heartbeats, errorLines,
+    considers, askerArgs, claudeCalls, sleeps,
+  };
 }
 
 // credentials.json on a fake disk: the bot's own saves bump its mtime, like a real write.
@@ -573,4 +589,166 @@ test("stop() trước 2 phút đầu → hẹn giờ báo rớt bị hủy", (t)
   b.bot.stop();
   t.mock.timers.tick(60 * MIN);
   assert.deepEqual(b.failures, []);
+});
+
+// ---------- Hỏi bot ----------
+
+test("consider gọi đúng một lần cho tin live mới lưu; không cho tin trùng, thu hồi, không phải nhóm, lưu lỗi", (t) => {
+  const b = setup(t);
+  b.listener.emit("message", groupMsg("m1"));
+  b.listener.emit("message", groupMsg("m1")); // trùng: save trả false
+  b.listener.emit("message", groupMsg("m9", { msgType: "chat.undo", content: { deleteMsg: 1, globalMsgId: 111 } }));
+  b.listener.emit("message", { ...groupMsg("m2"), type: 0 });
+  t.mock.method(b.store, "save", () => { throw new Error("hỏng"); }, { times: 1 });
+  b.listener.emit("message", groupMsg("m3"));
+  assert.equal(b.considers.length, 1);
+  const [msg, row] = b.considers[0];
+  assert.equal(msg.data.msgId, "m1");
+  assert.equal(row.msg_id, "m1");
+  assert.equal(b.store.count(), 1);
+});
+
+test("consider ném lỗi → tin sau vẫn được lưu, không notify", (t) => {
+  const b = setup(t, { consider: () => { throw new Error("SECRET"); } });
+  b.listener.emit("message", groupMsg("m1"));
+  b.listener.emit("message", groupMsg("m2"));
+  assert.equal(b.store.count(), 2);
+  assert.deepEqual(b.failures, []);
+  assert.doesNotMatch(b.errorLines().join("\n"), /SECRET/);
+});
+
+test("asker tạo một lần, askClaude gắn sẵn ba đường dẫn của config", async (t) => {
+  const b = setup(t);
+  assert.equal(b.askerArgs.length, 1);
+  const o = b.askerArgs[0];
+  assert.equal(o.api, b.api);
+  assert.equal(o.store, b.store);
+  assert.equal(await o.askClaude({ system: "s", input: "i" }), "đáp");
+  assert.deepEqual(b.claudeCalls, [{ envPath: "/d/.env", configDir: "/d/claude", adminEnvPath: "/a/.env", system: "s", input: "i" }]);
+});
+
+// ---------- Id của chính bot ----------
+
+const fromZero = (id) => { const m = groupMsg(id); m.data.uidFrom = "0"; return m; };
+
+test("tin live có uidFrom '0' được lưu với sender_id là id của bot", (t) => {
+  const b = setup(t);
+  t.mock.method(b.store, "save");
+  b.listener.emit("message", fromZero("m1"));
+  b.listener.emit("message", groupMsg("m2"));
+  assert.deepEqual(b.store.save.mock.calls.map((c) => c.arguments[0].sender_id), ["me", "u1"]);
+  assert.equal(b.considers[0][1].sender_id, "me");
+});
+
+test("tin bù (backfill) có uidFrom '0' được lưu với sender_id là id của bot", async (t) => {
+  const b = setup(t, {
+    reconcile: async ({ store, toRow }) => { store.save(toRow(fromZero("m1")), "backfill"); store.save(toRow(groupMsg("m2")), "backfill"); return OK; },
+  });
+  t.mock.method(b.store, "save");
+  b.listener.emit("connected");
+  await flush();
+  assert.deepEqual(b.store.save.mock.calls.map((c) => c.arguments[0].sender_id), ["me", "u1"]);
+});
+
+// ---------- Tên group ----------
+
+const ids45 = Array.from({ length: 45 }, (_, i) => `g${i}`);
+const DAY = 86_400_000;
+
+function groupApi(ids, { info } = {}) {
+  const calls = [];
+  return {
+    calls,
+    apiExtra: {
+      getAllGroups: async () => ({ gridVerMap: Object.fromEntries(ids.map((id) => [id, "1"])) }),
+      getGroupInfo: async (batch) => {
+        calls.push(batch);
+        if (info) return info(batch);
+        const gridInfoMap = Object.fromEntries(batch.filter((id) => id !== "g6").map((id) => [id, { name: `tên ${id}` }]));
+        return { gridInfoMap, removedsGroup: batch.includes("g5") ? ["g5"] : [] };
+      },
+    },
+  };
+}
+
+test("tên group: chỉ group cũ hơn 24 giờ, theo lô 20, ngủ giữa các lô; group bị xóa/thiếu → null", async (t) => {
+  const g = groupApi(ids45);
+  const b = setup(t, { apiExtra: g.apiExtra });
+  b.store.setGroupName("g0", "cũ", NOW - DAY);     // đúng 24 giờ: chưa cũ
+  b.store.setGroupName("g1", "cũ", NOW - DAY - 1); // vừa quá 24 giờ
+  t.mock.method(b.store, "setGroupName");
+  b.listener.emit("connected");
+  await flush();
+  const stale = ids45.filter((id) => id !== "g0");
+  assert.deepEqual(g.calls, [stale.slice(0, 20), stale.slice(20, 40), stale.slice(40)]);
+  assert.deepEqual(b.sleeps, [1500, 1500]);
+  const named = Object.fromEntries(b.store.setGroupName.mock.calls.map((c) => [c.arguments[0], c.arguments]));
+  assert.equal(Object.keys(named).length, 44);
+  assert.deepEqual(named.g1, ["g1", "tên g1", NOW]);
+  assert.deepEqual(named.g5, ["g5", null, NOW]);
+  assert.deepEqual(named.g6, ["g6", null, NOW]);
+  // lần đối soát sau (15 phút sau): chỉ g0 đã quá 24 giờ
+  t.mock.timers.tick(15 * MIN);
+  await flush();
+  assert.deepEqual(g.calls.slice(3), [["g0"]]);
+});
+
+test("tên group: getGroupInfo lỗi → đúng một dòng log cố định, không notify, nhịp sống vẫn có, thử lại sau lần đối soát sau", async (t) => {
+  let fail = true;
+  const g = groupApi(ids45, { info: async (batch) => { if (fail) throw new Error("SECRET tên"); return { gridInfoMap: {} }; } });
+  const b = setup(t, { apiExtra: g.apiExtra });
+  t.mock.method(b.store, "setGroupName");
+  b.listener.emit("connected");
+  await flush();
+  assert.equal(g.calls.length, 1); // dừng ở lô đầu tiên
+  assert.deepEqual(b.errorLines(), ["không lấy được tên group"]);
+  assert.deepEqual(b.failures, []);
+  assert.equal(b.store.setGroupName.mock.callCount(), 0);
+  assert.equal(b.bot.state.reconcileOk, true);
+  t.mock.timers.tick(5 * MIN);
+  assert.equal(b.heartbeats(), 1);
+  fail = false;
+  t.mock.timers.tick(10 * MIN);
+  await flush();
+  assert.equal(g.calls.length, 4);
+  assert.equal(b.store.setGroupName.mock.callCount(), 45);
+});
+
+test("tên group: lô sau lỗi → các lô đã lưu vẫn còn", async (t) => {
+  let n = 0;
+  const g = groupApi(ids45, { info: async (batch) => { if (++n === 2) throw new Error("x"); return { gridInfoMap: {} }; } });
+  const b = setup(t, { apiExtra: g.apiExtra });
+  b.listener.emit("connected");
+  await flush();
+  assert.deepEqual(b.store.staleGroups(ids45, NOW - DAY + 1), ids45.slice(20));
+  assert.deepEqual(b.errorLines(), ["không lấy được tên group"]);
+});
+
+test("tên group: chạy sau đối soát có group lỗi, không chạy sau đối soát ném lỗi", async (t) => {
+  const steps = [new Error("mạng"), { ...OK, failedGroups: [{ groupId: "g1", error: "x" }] }];
+  let i = 0;
+  const g = groupApi(["g1"]);
+  const b = setup(t, { apiExtra: g.apiExtra, reconcile: async () => { const s = steps[i++]; if (s instanceof Error) throw s; return s; } });
+  b.listener.emit("connected");
+  await flush();
+  assert.equal(g.calls.length, 0);
+  t.mock.timers.tick(15 * MIN);
+  await flush();
+  assert.equal(g.calls.length, 1);
+});
+
+test("tên group: không chạy chồng lên chính nó", async (t) => {
+  const hangs = [];
+  const g = groupApi(["g1"], { info: () => new Promise((r) => hangs.push(r)) });
+  const b = setup(t, { apiExtra: g.apiExtra });
+  b.listener.emit("connected");
+  await flush();
+  t.mock.timers.tick(15 * MIN);
+  await flush();
+  assert.equal(g.calls.length, 1);
+  assert.equal(b.runs.length, 2);
+  hangs[0]({ gridInfoMap: { g1: { name: "a" } } });
+  await flush();
+  assert.deepEqual(b.store.staleGroups(["g1"], NOW + 15 * MIN), ["g1"]); // lưu với now lúc bắt đầu
+  assert.deepEqual(b.store.staleGroups(["g1"], NOW), []);
 });
