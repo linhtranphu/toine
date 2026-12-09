@@ -27,16 +27,17 @@ function assertSafe(res) {
   assert.equal(res.headers["cache-control"], "no-store");
   assert.equal(res.headers["x-content-type-options"], "nosniff");
   assert.equal(res.headers["referrer-policy"], "no-referrer");
+  for (const d of ["default-src 'none'", "form-action 'self'", "frame-ancestors 'none'"]) assert.ok(res.headers["content-security-policy"].includes(d), `${d} on ${res.status}`);
   const exposed = res.text + "\n" + (res.headers.location ?? "");
   for (const s of [...SECRETS, ...seenSids]) assert.ok(!exposed.includes(s), "secret leaked");
 }
 
-async function setup(t, { check = async () => ({ ok: true }) } = {}) {
+async function setup(t, { check = async () => ({ ok: true }), wrapSessions = (x) => x } = {}) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "admin-server-"));
   const clock = { t: 1_800_000_000_000 };
   const auth = createAuth({ passwordHash: HASH, now: () => clock.t });
   const starts = [];
-  const sessions = createLoginSessions({ startLogin: (args) => new Promise((resolve) => starts.push({ ...args, finish: resolve })) });
+  const sessions = wrapSessions(createLoginSessions({ startLogin: (args) => new Promise((resolve) => starts.push({ ...args, finish: resolve })) }));
   const checks = [];
   const checkCredential = async (a) => { checks.push(a); return check(a); };
   const server = createAdminServer({ dataDir, publicUrl: PUBLIC, auth, sessions, checkCredential, claudeBin: "fake-claude" });
@@ -79,7 +80,7 @@ async function setup(t, { check = async () => ({ ok: true }) } = {}) {
     return `sid=${sid}`;
   };
   const dashboard = async (cookie, q = "") => (await call("GET", "/admin" + q, { cookie })).text;
-  return { dataDir, auth, sessions, starts, checks, call, login, dashboard, clock, port };
+  return { dataDir, auth, sessions, starts, checks, call, login, dashboard, clock, port, server };
 }
 
 const snapshot = (dir) => fs.readdirSync(dir, { recursive: true }).sort().map((f) => {
@@ -461,4 +462,81 @@ test("publicUrl là hàm: origin được tính lại ở mỗi request", async 
   url = "http://127.0.0.1:5555";
   assert.equal(await post("http://127.0.0.1:5555"), 303);
   assert.equal(await post("https://truoc.example.test"), 403);
+});
+
+const captureErrors = (t) => {
+  const logged = [];
+  t.mock.method(console, "error", (...a) => logged.push(a.join(" ")));
+  return logged;
+};
+
+test("lưu credential lỗi sau khi kiểm tra ok → claude-save-failed và có ghi log", async (t) => {
+  let dir;
+  // The tenant disappears during the check, so setClaudeCredential throws.
+  const s = await setup(t, { check: async () => { fs.rmSync(path.join(dir, "lan", ".env")); return { ok: true }; } });
+  dir = s.dataDir;
+  const logged = captureErrors(t);
+  const cookie = await s.login();
+  addTenant(s.dataDir, "lan", HC);
+  const res = await s.call("POST", "/admin/tenants/lan/claude", { cookie, form: { credential: PRO } });
+  assert.equal(res.location, "/admin?msg=claude-save-failed");
+  assert.deepEqual(logged, ["Error: không có đối tác này"]);
+});
+
+test("sessions.create: bận → qr-busy không log; lỗi khác → qr-failed có log", async (t) => {
+  let boom = false;
+  const s = await setup(t, { wrapSessions: (real) => ({ ...real, create: (n) => { if (boom) throw new Error("hỏng"); return real.create(n); } }) });
+  const logged = captureErrors(t);
+  const cookie = await s.login();
+  addTenant(s.dataDir, "lan", HC);
+  assert.equal((await s.call("POST", "/admin/tenants/lan/qr", { cookie, form: "" })).location, "/admin?msg=qr-created");
+  assert.equal((await s.call("POST", "/admin/tenants/lan/qr", { cookie, form: "" })).location, "/admin?msg=qr-busy");
+  assert.deepEqual(logged, []);
+  boom = true;
+  assert.equal((await s.call("POST", "/admin/tenants/lan/qr", { cookie, form: "" })).location, "/admin?msg=qr-failed");
+  assert.deepEqual(logged, ["Error: hỏng"]);
+  assert.match(await s.dashboard(cookie, "?msg=qr-failed"), /Không tạo được link QR/);
+});
+
+test("addTenant: lỗi kiểm tra dữ liệu không log; lỗi hệ thống → add-failed có log", async (t) => {
+  const s = await setup(t);
+  const logged = captureErrors(t);
+  const cookie = await s.login();
+  addTenant(s.dataDir, "lan", HC);
+  for (const form of [{ name: "a b", healthcheckUrl: HC }, { name: "moi", healthcheckUrl: "http://x" }, { name: "lan", healthcheckUrl: HC }]) {
+    assert.equal((await s.call("POST", "/admin/tenants", { cookie, form })).location, "/admin?msg=add-failed");
+  }
+  assert.deepEqual(logged, []);
+  fs.rmSync(s.dataDir, { recursive: true });
+  fs.writeFileSync(s.dataDir, ""); // dataDir is now a file: mkdir fails
+  assert.equal((await s.call("POST", "/admin/tenants", { cookie, form: { name: "moi", healthcheckUrl: HC } })).location, "/admin?msg=add-failed");
+  assert.equal(logged.length, 1);
+  fs.rmSync(s.dataDir);
+  fs.mkdirSync(s.dataDir);
+});
+
+test("/q/<token> 200 có CSP đủ chỉ thị (helper kiểm tra)", async (t) => {
+  const s = await setup(t);
+  const cookie = await s.login();
+  addTenant(s.dataDir, "lan", HC);
+  await s.call("POST", "/admin/tenants/lan/qr", { cookie, form: "" });
+  const { token } = s.sessions.status()[0];
+  for (const p of [`/q/${token}`, `/q/${token}/state`]) assert.equal((await s.call("GET", p)).status, 200);
+});
+
+test("script: lấy mốc ngay khi tải, đổi thì về /admin không kèm msg", async (t) => {
+  const s = await setup(t);
+  const cookie = await s.login();
+  const html = await s.dashboard(cookie, "?msg=added");
+  assert.ok(html.includes('const state = () => fetch("/admin/state"'));
+  assert.ok(html.includes("const first = state()"));
+  assert.ok(html.includes('location.replace("/admin")'));
+  assert.ok(!html.includes("location.reload"));
+  assert.ok(html.includes("i === document.activeElement || i.value"));
+});
+
+test("headersTimeout và requestTimeout 15 giây", async (t) => {
+  const s = await setup(t);
+  assert.equal(s.server.headersTimeout, 15_000);
+  assert.equal(s.server.requestTimeout, 15_000);
 });

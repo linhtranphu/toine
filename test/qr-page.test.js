@@ -90,7 +90,7 @@ test("mọi phản hồi có CSP và Referrer-Policy", async () => {
   for (const p of ["/tok123", "/tok123/state", "/tok123/qr.png", "/nope"]) {
     const res = await fetch(base + p);
     assert.equal(res.headers.get("content-security-policy"),
-      "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self'; connect-src 'self'", p);
+      "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'", p);
     assert.equal(res.headers.get("referrer-policy"), "no-referrer", p);
     await res.arrayBuffer();
   }

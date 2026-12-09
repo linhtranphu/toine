@@ -20,6 +20,7 @@ const MESSAGES = {
   "claude-save-failed": "Không lưu được thông tin Claude.",
   "qr-created": "Đã tạo link QR.",
   "qr-busy": "Bot này đang có một lần đăng nhập chưa xong.",
+  "qr-failed": "Không tạo được link QR. Xem log của máy chủ.",
   confirmed: "Đã lưu phiên Zalo.",
   cancelled: "Đã hủy đăng nhập.",
   "nothing-to-confirm": "Không có đăng nhập nào đang chờ xác nhận.",
@@ -35,6 +36,9 @@ const STATE_TEXT = {
 };
 
 const CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'";
+// addTenant / sessions.create errors that are expected outcomes, not faults: shown to the admin, not logged.
+const ADD_INVALID = ["tên không hợp lệ", "HEALTHCHECK_URL phải là URL https", "đã có đối tác này"];
+const BUSY = "đang có một lần đăng nhập cho đối tác này";
 const HEADERS = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Content-Security-Policy": CSP };
 const HTML = { "Content-Type": "text/html; charset=utf-8" };
 const COOKIE = "HttpOnly; Secure; SameSite=Strict; Path=/admin";
@@ -148,13 +152,13 @@ ${rows}
 <button>Thêm</button></form>
 <form method="post" action="/admin/logout" style="margin-top:2em"><button>Đăng xuất</button></form>
 <script>
-let first = null;
+const state = () => fetch("/admin/state", { cache: "no-store" }).then((r) => r.text());
+const first = state().catch(() => null); // baseline right at load
 setInterval(async () => {
   try {
-    const now = await (await fetch("/admin/state", { cache: "no-store" })).text();
-    if (first === null) { first = now; return; }
+    const [was, now] = [await first, await state()];
     const busy = [...document.querySelectorAll("input")].some((i) => i === document.activeElement || i.value);
-    if (now !== first && !busy) location.reload();
+    if (was !== null && now !== was && !busy) location.replace("/admin");
   } catch {}
 }, 3000);
 </script>`);
@@ -181,7 +185,10 @@ setInterval(async () => {
       return redirect(res, null, { "Set-Cookie": `sid=; ${COOKIE}; Max-Age=0` });
     }
     if (p === "/admin/tenants") {
-      try { addTenant(dataDir, field("name"), field("healthcheckUrl")); } catch { return redirect(res, "add-failed"); }
+      try { addTenant(dataDir, field("name"), field("healthcheckUrl")); } catch (e) {
+        if (!ADD_INVALID.includes(e?.message)) console.error(describeError(e));
+        return redirect(res, "add-failed");
+      }
       return redirect(res, "added");
     }
     if (t[2] === "claude") {
@@ -193,11 +200,18 @@ setInterval(async () => {
         const i = REASONS.indexOf(r?.reason);
         return redirect(res, i < 0 ? "check-failed" : `check-failed-${i}`);
       }
-      try { setClaudeCredential(dataDir, name, kind, value); } catch { return redirect(res, "claude-save-failed"); }
+      try { setClaudeCredential(dataDir, name, kind, value); } catch (e) {
+        console.error(describeError(e));
+        return redirect(res, "claude-save-failed");
+      }
       return redirect(res, "claude-saved");
     }
     if (t[2] === "qr") {
-      try { sessions.create(name); } catch { return redirect(res, "qr-busy"); }
+      try { sessions.create(name); } catch (e) {
+        if (e?.message === BUSY) return redirect(res, "qr-busy");
+        console.error(describeError(e));
+        return redirect(res, "qr-failed");
+      }
       return redirect(res, "qr-created");
     }
     const decision = field("decision");
@@ -241,5 +255,8 @@ setInterval(async () => {
     if (socket.writable) socket.end(`HTTP/1.1 400 Bad Request\r\n${rawHeaders}Content-Length: 0\r\nConnection: close\r\n\r\n`);
     else socket.destroy();
   });
+  // These bound receiving the request only; the 60-second credential check happens after, while responding.
+  server.headersTimeout = 15_000;
+  server.requestTimeout = 15_000;
   return server;
 }
