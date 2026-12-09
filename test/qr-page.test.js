@@ -1,5 +1,6 @@
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
+import http from "node:http";
 import { createQrPage } from "../src/qr-page.js";
 
 let page, base;
@@ -116,4 +117,34 @@ test("trạng thái confirming có trong state và trang", async () => {
   const html = await (await fetch(`${base}/tok123`)).text();
   assert.match(html, /confirming/);
   assert.match(html, /chờ bên cung cấp/);
+});
+
+test("basePath: HTML dùng /q/<token>/..., handle phục vụ 3 đường dẫn và 404 sai token, giữ header", async () => {
+  const q = createQrPage({ tenant: "t", token: "tok123", basePath: "/q" });
+  const srv = http.createServer((req, res) => q.handle(req, res, req.url.split("?")[0].replace(/^\/q/, "")));
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  const b = `http://127.0.0.1:${srv.address().port}/q`;
+  try {
+    q.setQr(Buffer.from("png"), 1);
+    const html = await (await fetch(`${b}/tok123`)).text();
+    assert.ok(html.includes("/q/tok123/state"));
+    assert.ok(html.includes("/q/tok123/qr.png"));
+    for (const p of ["/tok123", "/tok123/qr.png?n=1", "/tok123/state"]) {
+      const res = await fetch(b + p);
+      assert.equal(res.status, 200, p);
+      assert.equal(res.headers.get("cache-control"), "no-store", p);
+      assert.equal(res.headers.get("referrer-policy"), "no-referrer", p);
+      assert.ok(res.headers.get("content-security-policy"), p);
+      await res.arrayBuffer();
+    }
+    for (const p of ["/tok124", "/tok124/state", "/wrong/qr.png"]) {
+      const res = await fetch(b + p);
+      assert.equal(res.status, 404, p);
+      assert.equal(await res.text(), "");
+      assert.equal(res.headers.get("referrer-policy"), "no-referrer", p);
+    }
+  } finally {
+    srv.closeAllConnections();
+    await new Promise((r) => srv.close(r));
+  }
 });

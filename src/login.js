@@ -1,14 +1,12 @@
 process.umask(0o077);
 
 import fs from "node:fs";
-import { Zalo, LoginQRCallbackEventType as E } from "zca-js";
+import { Zalo } from "zca-js";
 import { loadConfig } from "./config.js";
-import { saveCredentials } from "./session.js";
 import { describeError } from "./describe-error.js";
 import { createQrPage } from "./qr-page.js";
-import { askYesNo, sanitizeName } from "./prompt.js";
-
-const MAX_ATTEMPTS = 10;
+import { qrLogin } from "./qr-login.js";
+import { askYesNo } from "./prompt.js";
 
 let config;
 try {
@@ -38,48 +36,13 @@ async function cleanupAndExit(code) {
 }
 process.on("SIGINT", () => cleanupAndExit(1));
 
-let attempts = 0, displayName = "", info = null, exhausted = false, saved = false;
-const retryOrStop = (event) => {
-  if (attempts < MAX_ATTEMPTS) return event.actions.retry();
-  exhausted = true;
-  page.setStatus("exhausted");
-  event.actions.abort();
-};
-
-try {
-  await new Zalo({ checkUpdate: false, logging: false }) // zca-js's logger prints raw errors that can hold the cookie
-    .loginQR({ qrPath: config.qrPath }, (event) => {
-    switch (event.type) {
-      case E.QRCodeGenerated:
-        attempts++;
-        page.setQr(Buffer.from(event.data.image, "base64"), attempts);
-        page.setStatus("waiting");
-        break;
-      case E.QRCodeScanned:
-        displayName = sanitizeName(event.data.display_name);
-        page.setStatus("scanned", displayName);
-        break;
-      case E.QRCodeExpired:
-      case E.QRCodeDeclined:
-        retryOrStop(event);
-        break;
-      case E.GotLoginInfo:
-        info = event.data; // kept in memory only until the operator confirms
-        break;
-    }
-  });
-  if (info) page.setStatus("confirming", displayName);
-  if (info && (await confirm(displayName))) {
-    saveCredentials(config.credentialsPath, info);
-    saved = true;
-    page.setStatus("done");
-    console.log("đã login");
-  } else {
-    page.setStatus("declined");
-    console.log("đã hủy");
-  }
-} catch (e) {
-  console.error(describeError(e));
-  if (!exhausted) page.setStatus("declined");
-}
-await cleanupAndExit(saved ? 0 : 1);
+const result = await qrLogin({
+  zalo: new Zalo({ checkUpdate: false, logging: false }), // zca-js's logger prints raw errors that can hold the cookie
+  qrPath: config.qrPath,
+  credentialsPath: config.credentialsPath,
+  page,
+  confirm,
+});
+if (result === "saved") console.log("đã login");
+else if (result === "declined") console.log("đã hủy");
+await cleanupAndExit(result === "saved" ? 0 : 1);
