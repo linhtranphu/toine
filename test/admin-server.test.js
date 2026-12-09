@@ -807,7 +807,7 @@ test("quyền hỏi: tên có HTML được escape, kể cả trong thuộc tín
   const s = await setup(t);
   const cookie = await s.login();
   addTenant(s.dataDir, "lan", HC);
-  seedStore(s.dataDir, "lan", [["g\"><b>1", "u\"><i>1", "<script>alert(1)</script>\"An"], ["g2", "u2", null]], { "g\"><b>1": "<script>nhom</script>\"" });
+  seedStore(s.dataDir, "lan", [["g\"><b>1", "u\"><i>1", "<script>alert(1)</script>\"An"], ["g2", "u2", null], ["g2", "u5", "   "]], { "g\"><b>1": "<script>nhom</script>\"" });
   const page = (await s.call("GET", "/admin/tenants/lan/access", { cookie })).text;
   assert.ok(!page.includes("<script>"));
   assert.ok(!page.includes("<b>") && !page.includes("<i>"));
@@ -816,6 +816,7 @@ test("quyền hỏi: tên có HTML được escape, kể cả trong thuộc tín
   assert.ok(page.includes('value="u&quot;&gt;&lt;i&gt;1"'));
   assert.ok(page.includes('name="group_id" value="g&quot;&gt;&lt;b&gt;1"'));
   assert.ok(page.includes(">g2<"), "a group without a name shows its id");
+  for (const id of ["u2", "u5"]) assert.ok(page.includes(`> ${id} <small>(${id})</small>`), `${id}: a null or blank name shows the id`);
   assert.ok(page.includes("Người hỏi mặc định (được hỏi ở mọi group)"));
   assert.ok(page.includes('href="/admin"'));
   assert.ok(!page.includes(ACCESS_TEXT));

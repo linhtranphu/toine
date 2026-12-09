@@ -190,7 +190,8 @@ setInterval(async () => {
 </script>`);
   };
 
-  // shortcut: one page with every group and member, no pagination; fine for tens of groups, paginate if a bot reaches thousands of members.
+  // shortcut: one page with every group and member, no pagination, and each load scans all of messages synchronously (about 3.6 s at
+  // 300k rows, blocking the whole admin server meanwhile); upgrade to a members table or a sender index kept by the bot when stores grow.
   const accessPage = (name, msg) => {
     const n = esc(name);
     const data = readAccess(path.join(dataDir, name, "messages.sqlite"));
@@ -198,8 +199,9 @@ setInterval(async () => {
 <h2>Quyền hỏi — ${n}</h2>
 ${notice(msg)}`;
     if (!data) return page("Quyền hỏi", `${head}<p>Bot này chưa chạy lần nào nên chưa có dữ liệu. Hãy khởi động bot rồi quay lại.</p>`);
-    const box = (p, checked) => `<label><input type="checkbox" name="user_id" value="${esc(p.id)}"${checked ? " checked" : ""}> ${esc(p.name ?? p.id)} <small>(${esc(p.id)})</small></label><br>`;
-    const groups = data.groups.map((g) => `<h3>${esc(g.name ?? g.id)}</h3>
+    const label = (x) => esc(x.name?.trim() ? x.name : x.id); // null or blank name: the id
+    const box = (p, checked) => `<label><input type="checkbox" name="user_id" value="${esc(p.id)}"${checked ? " checked" : ""}> ${label(p)} <small>(${esc(p.id)})</small></label><br>`;
+    const groups = data.groups.map((g) => `<h3>${label(g)}</h3>
 <form method="post" action="/admin/tenants/${n}/access/group"><input type="hidden" name="group_id" value="${esc(g.id)}">
 ${g.members.map((m) => box(m, m.allowed)).join("\n")}
 <button>Lưu</button></form>`).join("\n");

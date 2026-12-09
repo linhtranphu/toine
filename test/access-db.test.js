@@ -114,27 +114,62 @@ test("id lạ, người của group khác, group lạ, '*' làm group, người 
   assert.deepEqual(perms(file), before);
 });
 
-test("ghi được trong lúc một tiến trình khác giữ giao dịch ghi 200 ms", async (t) => {
-  const file = tmp(t);
-  seed(file);
+// Another process (like the bot) holding a write transaction for ms; resolves once it holds the lock, with { exited }.
+async function holdWriteLock(file, ms) {
   const child = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", "-e", `
     const { DatabaseSync } = require("node:sqlite");
     const db = new DatabaseSync(process.argv[1]);
     db.exec("PRAGMA busy_timeout = 5000; BEGIN IMMEDIATE");
     db.exec("INSERT INTO messages (group_id, msg_id, sender_id, sender_name, ts, type, text, raw, source) VALUES ('g1', 'khac', 'u2', 'Bình', 900, 'webchat', 'x', '{}', 'live')");
     process.stdout.write("locked\\n");
-    setTimeout(() => { db.exec("COMMIT"); db.close(); }, 200);
+    setTimeout(() => { db.exec("COMMIT"); db.close(); }, ${ms});
   `, file], { stdio: ["ignore", "pipe", "pipe"] });
   let err = "";
   child.stderr.on("data", (d) => (err += d));
+  const exited = new Promise((r) => child.on("exit", (code) => r({ code, err })));
   await new Promise((resolve, reject) => {
     child.stdout.on("data", (d) => String(d).includes("locked") && resolve());
-    child.on("exit", (code) => reject(new Error(`child exited ${code}: ${err}`)));
+    exited.then(({ code }) => reject(new Error(`child exited ${code}: ${err}`)));
   });
+  return { exited }; // wrapped: an async function returning a promise would wait for it
+}
+
+test("kiểm tra id chạy trước khi giữ khóa ghi: bị từ chối thì không phải chờ tiến trình đang ghi", async (t) => {
+  const file = tmp(t);
+  seed(file);
+  const { exited } = await holdWriteLock(file, 600);
+  const started = Date.now();
+  assert.equal(saveDefault(file, ["khong-co"]), false);
+  assert.equal(saveGroup(file, "g-la", []), false);
+  assert.equal(saveGroup(file, "g1", ["u3"]), false);
+  assert.ok(Date.now() - started < 300, `refusals waited ${Date.now() - started} ms for the write lock`);
+  const { code, err } = await exited;
+  assert.equal(code, 0, err);
+  assert.deepEqual(perms(file), []);
+});
+
+test("readAccess mở kết nối chỉ đọc", (t) => {
+  const file = tmp(t);
+  seed(file);
+  const writable = [];
+  class Spy extends DatabaseSync {
+    constructor(...a) {
+      super(...a);
+      try { this.exec("CREATE TABLE spy (a)"); writable.push(true); } catch { writable.push(false); }
+    }
+  }
+  assert.equal(readAccess(file, { Database: Spy }).people.length, 3);
+  assert.deepEqual(writable, [false]);
+});
+
+test("ghi được trong lúc một tiến trình khác giữ giao dịch ghi 200 ms", async (t) => {
+  const file = tmp(t);
+  seed(file);
+  const { exited } = await holdWriteLock(file, 200);
   const started = Date.now();
   assert.equal(saveDefault(file, ["u1"]), true);
   assert.ok(Date.now() - started >= 100, "waited for the other writer");
-  const code = await new Promise((r) => (child.exitCode !== null ? r(child.exitCode) : child.on("exit", r)));
+  const { code, err } = await exited;
   assert.equal(code, 0, err);
   assert.deepEqual(perms(file), ["*:u1"]);
   const db = new DatabaseSync(file);
