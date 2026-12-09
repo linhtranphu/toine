@@ -70,7 +70,7 @@ export function openStore(dbPath) {
     setVerifiedTs(groupId, ts) { setVerified.run(groupId, ts); },
     count(groupId) { return (groupId === undefined ? countAll.get() : countGroup.get(groupId)).n; },
     canAsk(userId, groupId) { return allowed.get(userId, groupId) !== undefined; },
-    // 7000: a context line is at least 22 chars plus a newline, so 150000 chars never hold more than ~6500 lines
+    // 7000: a context line is at least 21 chars plus a newline, so 150000 chars never hold more than ~6800 lines
     recentTexts(groupId, sinceTs, limit = 7000) { return recent.all(groupId, sinceTs, limit).map((r) => ({ ...r })).reverse(); },
     staleGroups(groupIds, olderThanTs) {
       return groupIds.filter((id) => (groupTs.get(id)?.updated_ts ?? -Infinity) < olderThanTs);
