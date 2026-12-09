@@ -29,7 +29,7 @@ const clean = (s) => s.replace(/[\p{Cc}\u2028\u2029]/gu, " ");
 const nameOf = (s) => (s == null ? "?" : clean(String(s)));
 
 // consider() is sync and never throws; every promise it starts ends in a catch.
-export function createAsker({ api, store, notify, askClaude, now = Date.now }) {
+export function createAsker({ api, store, notify, askClaude, now = Date.now, defer = setImmediate }) {
   const waiting = [];
   let running = false;
 
@@ -61,9 +61,10 @@ export function createAsker({ api, store, notify, askClaude, now = Date.now }) {
     try {
       const lines = store.recentTexts(msg.threadId, now() - CONTEXT_MS)
         .map((r) => `[${stamp(r.ts)}] ${nameOf(r.sender_name)}: ${clean(String(r.text))}`);
-      let total = lines.reduce((n, l) => n + l.length, 0) + Math.max(lines.length - 1, 0);
-      while (total > MAX_CONTEXT) total -= lines.shift().length + (lines.length ? 1 : 0); // oldest first
-      const input = "Tin nhắn của group, từ cũ đến mới:\n" + lines.join("\n")
+      // keep the newest lines that fit, joining newlines included: the oldest are dropped first
+      let start = lines.length;
+      for (let total = -1; start > 0 && total + 1 + lines[start - 1].length <= MAX_CONTEXT; start--) total += 1 + lines[start - 1].length;
+      const input = "Tin nhắn của group, từ cũ đến mới:\n" + lines.slice(start).join("\n")
         + "\n\nNgười hỏi: " + nameOf(row.sender_name) + "\nCâu hỏi: " + question;
       text = Array.from(await askClaude({ system: SYSTEM, input })).slice(0, MAX_REPLY).join("");
       if (!text.trim()) throw new Error("empty answer");
@@ -86,9 +87,9 @@ export function createAsker({ api, store, notify, askClaude, now = Date.now }) {
       try {
         const question = questionOf(msg, row);
         if (question === null) return;
-        if (waiting.length >= MAX_WAITING) return void reply(msg, BUSY);
+        if (waiting.length + (running ? 1 : 0) > MAX_WAITING) return void reply(msg, BUSY);
         waiting.push({ msg, row, question });
-        pump();
+        defer(pump); // the context is built outside the listener callback that stores messages
       } catch { /* never throw into the caller */ }
     },
   };

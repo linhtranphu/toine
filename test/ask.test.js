@@ -24,8 +24,9 @@ const question = (id, { g = "g1", uid = "u1", dName = "An", content = "@Bot SECR
   data: { msgId: id, uidFrom: uid, dName, ts: String(ts), msgType: "webchat", content, mentions },
 });
 
-// a real store on a temp file; askClaude calls stay pending until the test settles them
-function setup(t) {
+// a real store on a temp file; askClaude calls stay pending until the test settles them.
+// Most tests start the queue at once (defer runs inline); real: true keeps the default setImmediate.
+function setup(t, { real = false } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ask-"));
   const file = path.join(dir, "m.sqlite");
   const store = openStore(file);
@@ -49,9 +50,10 @@ function setup(t) {
   };
   const clock = { now: NOW };
   const b = { store, api, sent, notes, asks, clock, logs, maxInFlight: () => maxInFlight };
-  b.asker = createAsker({ api, store, notify: (x) => b.notify(x), askClaude: (o) => b.askClaude(o), now: () => clock.now });
+  b.asker = createAsker({ api, store, notify: (x) => b.notify(x), askClaude: (o) => b.askClaude(o), now: () => clock.now, ...(real ? {} : { defer: (f) => f() }) });
   b.notify = notify;
   b.askClaude = askClaude;
+  b.db = db;
   b.allow = (u, g) => db.prepare("INSERT INTO permissions (user_id, group_id) VALUES (?, ?)").run(u, g);
   b.revoke = (u, g) => db.prepare("DELETE FROM permissions WHERE user_id = ? AND group_id = ?").run(u, g);
   b.save = (m) => { const row = toRow(m); store.save(row, "live"); return row; };
@@ -433,3 +435,45 @@ for (const empty of ["", "  \n "]) {
     assert.deepEqual(b.notes, ["lỗi khi hỏi Claude"]);
   });
 }
+
+// ---------- Không chặn event loop ----------
+
+test("consider không chạy phần trả lời trong lượt của người gọi; hàng đợi vẫn nhận 4, câu 5 BUSY", async (t) => {
+  const b = setup(t, { real: true });
+  b.allow("u1", "g1");
+  const ms = [1, 2, 3, 4, 5].map((i) => b.ask(question(`m${i}`, { content: `@Bot câu ${i}` })));
+  assert.equal(b.asks.length, 0, "nothing started inside consider");
+  await flush();
+  assert.equal(b.asks.length, 1);
+  assert.deepEqual(b.sent.map((s) => [s[0].msg, s[0].quote]), [[BUSY, ms[4].data]]);
+  for (let i = 0; i < 4; i++) { assert.equal(asked(b, i), `câu ${i + 1}`); b.asks[i].resolve(`đáp ${i + 1}`); await flush(); }
+  assert.equal(b.asks.length, 4);
+  assert.equal(b.maxInFlight(), 1);
+  assert.equal(b.sent.length, 5);
+});
+
+test("20000 tin trong group: consider trả về dưới 50 ms, cả đường trả lời dưới 1 giây", async (t) => {
+  const b = setup(t, { real: true });
+  b.allow("u1", "g1");
+  const ins = b.db.prepare(`INSERT INTO messages (group_id, msg_id, sender_id, sender_name, ts, type, text, raw, source)
+    VALUES ('g1', ?, 'u2', 'Bình', ?, 'webchat', ?, '{}', 'live')`);
+  b.db.exec("BEGIN");
+  for (let i = 0; i < 20000; i++) ins.run(`o${i}`, NOW - 6 * 86400000 + i * 20000, `tin số ${i} `.repeat(3));
+  b.db.exec("COMMIT");
+  let input;
+  b.askClaude = async (o) => { input = o.input; return "ok"; };
+  const m = question("q");
+  const row = b.save(m);
+  const t0 = performance.now();
+  b.asker.consider(m, row);
+  const tConsider = performance.now() - t0;
+  while (b.sent.length === 0 && performance.now() - t0 < 5000) await new Promise((r) => setImmediate(r));
+  const tAnswer = performance.now() - t0;
+  t.diagnostic(`consider ${tConsider.toFixed(1)} ms, answer ${tAnswer.toFixed(1)} ms`);
+  assert.ok(tConsider < 50, `consider took ${tConsider} ms`);
+  assert.ok(tAnswer < 1000, `answer took ${tAnswer} ms`);
+  assert.equal(b.sent[0][0].msg, "ok");
+  assert.ok(input.length <= 150000 + 200);
+  assert.match(input, /tin số 19999 /);
+  assert.doesNotMatch(input, /tin số 0 /);
+});

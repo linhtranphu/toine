@@ -151,6 +151,19 @@ test("recentTexts: loại group khác, tin thu hồi, text null, tin cũ; sắp 
   assert.deepEqual(s.recentTexts("g1", 200), [
     { ts: 200, sender_name: "An", text: "a" }, { ts: 300, sender_name: "An", text: "b" }, { ts: 300, sender_name: "An", text: "c" }]);
 });
+test("recentTexts có limit: chỉ trả limit tin mới nhất, vẫn tăng dần theo ts rồi msg_id", () => {
+  const save = (id, ts) => s.save(toRow(msg(id, { ts: String(ts), content: `t${id}` })), "live");
+  save("1", 100); save("2", 200); save("4", 300); save("3", 300); save("5", 400);
+  assert.deepEqual(s.recentTexts("g1", 0, 3).map((r) => r.text), ["t3", "t4", "t5"]);
+  assert.deepEqual(s.recentTexts("g1", 0, 10).map((r) => r.text), ["t1", "t2", "t3", "t4", "t5"]);
+  assert.equal(s.recentTexts("g1", 0).length, 5);
+});
+test("recentTexts mặc định tối đa 7000 tin", () => {
+  for (let i = 1; i <= 7002; i++) s.save(toRow(msg(String(i), { ts: String(i) })), "live");
+  const r = s.recentTexts("g1", 0);
+  assert.equal(r.length, 7000);
+  assert.deepEqual([r[0].ts, r.at(-1).ts], [3, 7002]);
+});
 test("staleGroups và setGroupName", () => {
   assert.deepEqual(s.staleGroups(["a", "b"], 100), ["a", "b"]);
   s.setGroupName("a", "Nhóm A", 200);

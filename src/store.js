@@ -55,7 +55,7 @@ export function openStore(dbPath) {
   const countGroup = db.prepare("SELECT COUNT(*) AS n FROM messages WHERE group_id = ?");
   const allowed = db.prepare("SELECT 1 FROM permissions WHERE user_id = ? AND group_id IN (?, '*')");
   const recent = db.prepare(`SELECT ts, sender_name, text FROM messages
-    WHERE group_id = ? AND ts >= ? AND text IS NOT NULL AND undone = 0 ORDER BY ts, msg_id`);
+    WHERE group_id = ? AND ts >= ? AND text IS NOT NULL AND undone = 0 ORDER BY ts DESC, msg_id DESC LIMIT ?`);
   const groupTs = db.prepare("SELECT updated_ts FROM groups WHERE group_id = ?");
   const upsertGroup = db.prepare(`INSERT INTO groups (group_id, name, updated_ts) VALUES (?, ?, ?)
     ON CONFLICT (group_id) DO UPDATE SET name = excluded.name, updated_ts = excluded.updated_ts`);
@@ -70,7 +70,8 @@ export function openStore(dbPath) {
     setVerifiedTs(groupId, ts) { setVerified.run(groupId, ts); },
     count(groupId) { return (groupId === undefined ? countAll.get() : countGroup.get(groupId)).n; },
     canAsk(userId, groupId) { return allowed.get(userId, groupId) !== undefined; },
-    recentTexts(groupId, sinceTs) { return recent.all(groupId, sinceTs).map((r) => ({ ...r })); },
+    // 7000: a context line is at least 22 chars plus a newline, so 150000 chars never hold more than ~6500 lines
+    recentTexts(groupId, sinceTs, limit = 7000) { return recent.all(groupId, sinceTs, limit).map((r) => ({ ...r })).reverse(); },
     staleGroups(groupIds, olderThanTs) {
       return groupIds.filter((id) => (groupTs.get(id)?.updated_ts ?? -Infinity) < olderThanTs);
     },
