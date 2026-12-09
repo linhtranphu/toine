@@ -12,6 +12,7 @@
     "test": "node --disable-warning=ExperimentalWarning --test"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.18.0",
     "zca-js": "^2.4.0"
   }
 }
