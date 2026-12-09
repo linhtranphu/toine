@@ -5,6 +5,7 @@ import path from "node:path";
 import { isTenantName } from "./config.js";
 import { listTenants, addTenant, setClaudeCredential } from "./tenants.js";
 import { credentialKind } from "./claude.js";
+import { isPm2SafeName } from "./pm2.js";
 import { describeError } from "./describe-error.js";
 
 const MAX_BODY = 8 * 1024;
@@ -13,7 +14,7 @@ const MESSAGES = {
   "bad-login": "Sai mật khẩu.",
   locked: "Sai mật khẩu quá nhiều lần. Hãy thử lại sau 15 phút.",
   added: "Đã thêm bot.",
-  "add-failed": "Không thêm được bot. Tên chỉ gồm chữ, số, - và _ (tối đa 64 ký tự), chưa có bot trùng tên, URL phải bắt đầu bằng https://.",
+  "add-failed": "Không thêm được bot. Tên chỉ gồm chữ, số, - và _ (tối đa 64 ký tự), không bắt đầu bằng -, không toàn số, không phải all/admin/default, chưa có bot trùng tên; URL phải bắt đầu bằng https://.",
   "bad-prefix": "Không nhận ra thông tin Claude: token Pro bắt đầu bằng sk-ant-oat, API key bắt đầu bằng sk-ant-api.",
   ...Object.fromEntries(REASONS.map((r, i) => [`check-failed-${i}`, `Kiểm tra thất bại: ${r}`])),
   "check-failed": "Kiểm tra thất bại.",
@@ -29,6 +30,7 @@ const MESSAGES = {
   restarted: "Đã khởi động lại bot.",
   started: "Đã khởi động bot lần đầu dưới pm2.",
   "restart-no-session": "Bot này chưa có phiên Zalo. Hãy tạo link QR và lưu phiên trước.",
+  "restart-bad-name": "Tên bot này không dùng được với pm2 (trùng từ khóa của pm2, toàn số, hoặc bắt đầu bằng -). Hãy tạo bot với tên khác.",
   "restart-busy": "Đang khởi động một bot khác, thử lại sau.",
   "restart-NOT_INSTALLED": "Máy chưa cài pm2 (npm install -g pm2).",
   "restart-TIMEOUT": "pm2 không trả lời sau 30 giây.",
@@ -149,7 +151,7 @@ export function createAdminServer({ dataDir, publicUrl, auth, sessions, checkCre
 <form method="post" action="${action("confirm")}"><button name="decision" value="save">Lưu phiên</button> <button name="decision" value="cancel">Hủy</button></form>`;
     }
     if (s?.state === "saved") login += "<br>Bấm “Khởi động lại bot” để bot dùng phiên mới.";
-    const restart = t.hasSession ? `
+    const restart = t.hasSession && isPm2SafeName(t.name) ? `
 <form method="post" action="${action("restart")}"><button>Khởi động lại bot</button></form>` : "";
     return `<tr><td>${n}</td><td>${t.hasSession ? `có (${time(t.sessionSavedAt)})` : "chưa"}</td><td>${claude}</td><td>${login}</td><td>
 <form method="post" action="${action("claude")}"><input type="password" name="credential" autocomplete="new-password" placeholder="sk-ant-oat… hoặc sk-ant-api…" required> <button>Lưu Claude</button></form>
@@ -245,6 +247,7 @@ setInterval(async () => {
     }
     if (t[2] === "restart") {
       // the only command this page runs: fixed pm2 argument lists, the validated tenant name is the one variable
+      if (!isPm2SafeName(name)) return redirect(res, "restart-bad-name"); // a directory made by hand: addTenant refuses these
       if (!listTenants(dataDir).find((x) => x.name === name)?.hasSession) return redirect(res, "restart-no-session");
       if (restarting) return redirect(res, "restart-busy");
       let r;

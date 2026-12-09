@@ -105,7 +105,7 @@ test("write functions: tên lạ/không có → lỗi, không tạo gì", () => 
 });
 
 test("addTenant: tên bắt đầu bằng -, all, admin → tên không hợp lệ; tên có - ở giữa vẫn được", () => {
-  for (const n of ["-x", "--help", "all", "admin", "ALL", "Admin"]) {
+  for (const n of ["-x", "--help", "all", "admin", "ALL", "Admin", "default", "Default", "0", "123"]) {
     assert.throws(() => addTenant(dir, n, "https://x.y"), { message: "tên không hợp lệ" }, n);
   }
   assert.deepEqual(fs.readdirSync(dir), []);

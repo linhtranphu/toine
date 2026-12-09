@@ -175,8 +175,8 @@ Quyết định của người dùng (2026-12-04): bot chạy trên máy riêng;
 **Nút "Khởi động lại bot"** (quyết định của người dùng 2026-12-09: bước `pm2 restart <tên>` phải là một nút trong trang admin)
 
 - Mỗi dòng bot đã có phiên Zalo có nút này: `POST /admin/tenants/<tên>/restart` (cần đăng nhập, kiểm tra `Origin` như mọi POST).
-- Máy chủ chạy `pm2 restart <tên>` (danh sách tham số cố định, không qua shell). Nếu pm2 báo chưa có tiến trình tên đó thì chạy `pm2 start <đường dẫn tuyệt đối src/run.js> --name <tên> --exp-backoff-restart-delay=5000 --stop-exit-codes 2 -- <tên>` rồi `pm2 save` — đúng lệnh trong README.
-- Tên phải qua kiểm tra tên bot, là một bot đang có, không bắt đầu bằng `-`, không phải `all`/`admin`; nếu không thì từ chối, không chạy gì.
+- Máy chủ chạy `pm2 jlist` và chỉ đọc tên các tiến trình (trong bộ nhớ, không ghi log). Có tiến trình đúng tên bot thì chạy `pm2 restart <tên>` (danh sách tham số cố định, không qua shell); restart lỗi thì báo lỗi, không chạy `pm2 start` (tránh hai bản của một bot). Chưa có tiến trình đúng tên thì chạy `pm2 start <đường dẫn tuyệt đối src/run.js> --name <tên> --exp-backoff-restart-delay=5000 --stop-exit-codes 2 -- <tên>` rồi `pm2 save` — đúng lệnh trong README.
+- Tên phải qua kiểm tra tên bot, là một bot đang có, không bắt đầu bằng `-`, không toàn số, không phải `all`/`admin`/`default` (pm2 hiểu các tên này thành tùy chọn, mọi tiến trình, namespace mặc định hoặc id); nếu không thì từ chối, không chạy gì. Quy tắc này cũng áp dụng khi thêm bot.
 - Mỗi lúc một lệnh; quá 30 giây thì dừng và báo lỗi. Đầu ra của pm2 không hiện lên trang và không ghi log; trang chỉ hiện một trong các thông báo cố định (đã khởi động lại / đã khởi động lần đầu / máy chưa cài pm2 / không khởi động được, xem `pm2 logs <tên>`).
 - Trang admin vẫn không dừng, không xóa bot và không chạy lệnh nào khác.
 

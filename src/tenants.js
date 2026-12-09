@@ -1,3 +1,4 @@
+import { isPm2SafeName } from "./pm2.js";
 import fs from "node:fs";
 import path from "node:path";
 import { isTenantName } from "./config.js";
@@ -44,8 +45,8 @@ export function listTenants(dataDir) {
 }
 
 export function addTenant(dataDir, name, healthcheckUrl) {
-  // "-x", "all" and "admin" would turn the displayed `pm2 restart <name>` into a flag or another process
-  if (!isTenantName(name) || name.startsWith("-") || ["all", "admin"].includes(name.toLowerCase())) throw new Error("tên không hợp lệ");
+  // the admin page runs `pm2 restart <name>`: "-x", "all", "admin", "default" or "12" would be a flag or other processes
+  if (!isTenantName(name) || !isPm2SafeName(name)) throw new Error("tên không hợp lệ");
   const badUrl = () => new Error("HEALTHCHECK_URL phải là URL https");
   if (typeof healthcheckUrl !== "string" || !healthcheckUrl.startsWith("https://")) throw badUrl();
   const dir = path.join(dataDir, name);

@@ -725,3 +725,17 @@ test("khởi động lại bot: mỗi lúc một lệnh; lệnh ném lỗi thì 
   assert.equal(logged.length, 1);
   assert.equal((await s.call("POST", "/admin/tenants/lan/restart", { cookie, form: "" })).location, "/admin?msg=restarted");
 });
+
+test("khởi động lại bot: thư mục cũ có tên pm2 hiểu thành thứ khác (-x, all, default, 0) → không có nút, restart-bad-name, không chạy gì", async (t) => {
+  const s = await setup(t);
+  const cookie = await s.login();
+  for (const name of ["-x", "all", "default", "0"]) {
+    fs.mkdirSync(path.join(s.dataDir, name));
+    fs.writeFileSync(path.join(s.dataDir, name, ".env"), `HEALTHCHECK_URL=${HC}\n`);
+    withSession(s.dataDir, name);
+    assert.ok(!(await s.dashboard(cookie)).includes(`action="/admin/tenants/${name}/restart"`), name);
+    assert.equal((await s.call("POST", `/admin/tenants/${name}/restart`, { cookie, form: "" })).location, "/admin?msg=restart-bad-name", name);
+  }
+  assert.match(await s.dashboard(cookie, "?msg=restart-bad-name"), /không dùng được với pm2/);
+  assert.equal(s.restarts.length, 0);
+});
