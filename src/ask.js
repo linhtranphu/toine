@@ -24,7 +24,8 @@ const stamp = (ts) => {
   const p = Object.fromEntries(fmt.formatToParts(ts).map((x) => [x.type, x.value]));
   return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`;
 };
-const clean = (s) => s.replace(/\p{Cc}/gu, " ");
+// U+2028/U+2029 count as line breaks for some readers: a name must not forge a context line or the footer
+const clean = (s) => s.replace(/[\p{Cc}\u2028\u2029]/gu, " ");
 const nameOf = (s) => (s == null ? "?" : clean(String(s)));
 
 // consider() is sync and never throws; every promise it starts ends in a catch.
@@ -42,18 +43,19 @@ export function createAsker({ api, store, notify, askClaude, now = Date.now }) {
   // The question text, or null when the message is not a question for the bot.
   function questionOf(msg, row) {
     const d = msg.data;
-    if (typeof d.content !== "string" || typeof row.ts !== "number" || now() - row.ts > MAX_AGE) return null;
+    if (typeof d.content !== "string" || !Number.isFinite(row.ts) || now() - row.ts > MAX_AGE) return null;
     const me = String(api.getOwnId());
     const from = String(d.uidFrom);
     if (msg.isSelf === true || from === me || from === "0") return null;
     const tag = Array.isArray(d.mentions) ? d.mentions.find((m) => m?.type === 0 && String(m.uid) === me) : undefined;
     if (!tag || !store.canAsk(from, msg.threadId)) return null;
     let q = d.content;
-    if (Number.isInteger(tag.pos) && Number.isInteger(tag.len) && q.startsWith("@", tag.pos)) q = q.slice(0, tag.pos) + q.slice(tag.pos + tag.len);
-    return q.trim() || DEFAULT_QUESTION;
+    if (Number.isInteger(tag.pos) && Number.isInteger(tag.len) && tag.pos >= 0 && tag.len > 0 && q.startsWith("@", tag.pos)) q = q.slice(0, tag.pos) + q.slice(tag.pos + tag.len);
+    return clean(q).trim() || DEFAULT_QUESTION;
   }
 
   async function answer({ msg, row, question }) {
+    if (!store.canAsk(String(msg.data.uidFrom), msg.threadId)) return; // revoked while waiting: still no reply
     if (now() - row.ts > MAX_AGE) return reply(msg, BUSY);
     let text;
     try {
@@ -64,6 +66,7 @@ export function createAsker({ api, store, notify, askClaude, now = Date.now }) {
       const input = "Tin nhắn của group, từ cũ đến mới:\n" + lines.join("\n")
         + "\n\nNgười hỏi: " + nameOf(row.sender_name) + "\nCâu hỏi: " + question;
       text = Array.from(await askClaude({ system: SYSTEM, input })).slice(0, MAX_REPLY).join("");
+      if (!text.trim()) throw new Error("empty answer");
     } catch (e) {
       if (e?.code === "NO_CREDENTIAL") return reply(msg, NO_CLAUDE);
       tell(Object.hasOwn(NOTES, e?.code) ? NOTES[e.code] : ASK_FAIL);
