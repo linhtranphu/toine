@@ -4,6 +4,7 @@ import { reconcile as realReconcile } from "./reconcile.js";
 import { toRow as realToRow, backupIfDue as realBackupIfDue } from "./store.js";
 import { saveCredentials as realSaveCredentials } from "./session.js";
 import { describeError as realDescribeError } from "./describe-error.js";
+import fs from "node:fs";
 
 const MIN = 60_000;
 const GROUP = 1; // zca-js ThreadType.Group
@@ -21,6 +22,7 @@ export function startBot({ api, store, notify, config, creds, exit, deps = {} })
     backupIfDue = realBackupIfDue,
     describeError = realDescribeError,
     sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
+    stat = (p) => fs.statSync(p, { throwIfNoEntry: false }),
   } = deps;
 
   const state = { connected: false, reconcileOk: false, gapPossible: true, stopped: false };
@@ -40,9 +42,20 @@ export function startBot({ api, store, notify, config, creds, exit, deps = {} })
     clearTimeout(deadlineTimer);
   }
 
+  // mtime of credentials.json as the bot last saw it (start-up or its own write); undefined while there is no file.
+  // A different mtime on disk means the admin page saved a new login: writing our old cookie would undo it.
+  let knownMtime;
+  try { knownMtime = stat(config.credentialsPath)?.mtimeMs; } catch { /* unreadable: the first save reports it */ }
+
   function saveCookie(report = notify) {
     try {
+      const onDisk = stat(config.credentialsPath)?.mtimeMs;
+      if (onDisk !== undefined && onDisk !== knownMtime) {
+        console.error("credentials.json đã được thay từ bên ngoài, không ghi đè");
+        return;
+      }
       saveCredentials(config.credentialsPath, { ...creds, cookie: api.getCookie().toJSON().cookies });
+      knownMtime = stat(config.credentialsPath)?.mtimeMs;
     } catch (e) {
       report("không lưu được phiên: " + describeError(e));
     }

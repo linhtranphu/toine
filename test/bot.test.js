@@ -18,10 +18,11 @@ const groupMsg = (id, { g = "g1", content = "tin", msgType = "webchat" } = {}) =
 });
 
 // reconcile: a function, or omitted for one that records `live` and succeeds at once
-function setup(t, { reconcile, saveCredentials, backupIfDue, notifyHangs = false } = {}) {
+// stat: fake fs.statSync for credentials.json; the default says the file does not exist.
+function setup(t, { reconcile, saveCredentials, backupIfDue, stat, notifyHangs = false } = {}) {
   t.mock.timers.enable({ apis: ["setInterval", "setTimeout", "Date"], now: NOW });
   t.mock.method(console, "log", () => {});
-  t.mock.method(console, "error", () => {});
+  const errors = t.mock.method(console, "error", () => {});
 
   const listener = new EventEmitter();
   listener.start = t.mock.fn();
@@ -52,12 +53,23 @@ function setup(t, { reconcile, saveCredentials, backupIfDue, notifyHangs = false
       reconcile: reconcile ?? (async ({ live }) => { runs.push(live); return OK; }),
       saveCredentials: saveCredentials ?? ((p, c) => saves.push([p, c])),
       backupIfDue: backupIfDue ?? ((...a) => backups.push(a)),
+      stat: stat ?? (() => undefined),
     },
   });
   t.after(() => bot.stop());
   const heartbeats = () => oks.filter((x) => x === "").length;
-  return { bot, api, listener, store, failures, oks, exits, runs, saves, backups, heartbeats };
+  const errorLines = () => errors.mock.calls.map((c) => c.arguments.join(" "));
+  return { bot, api, listener, store, failures, oks, exits, runs, saves, backups, heartbeats, errorLines };
 }
+
+// credentials.json on a fake disk: the bot's own saves bump its mtime, like a real write.
+function fakeDisk(mtimeMs = 1000) {
+  const disk = { mtimeMs, stats: [] };
+  disk.stat = (p) => { disk.stats.push(p); return disk.mtimeMs === null ? undefined : { mtimeMs: disk.mtimeMs }; };
+  disk.saveCredentials = (p, c) => { disk.saved = (disk.saved ?? 0) + 1; disk.mtimeMs = (disk.mtimeMs ?? 0) + 7; };
+  return disk;
+}
+const REPLACED = "credentials.json đã được thay từ bên ngoài, không ghi đè";
 
 // a reconcile whose runs the test settles one by one
 function controlled() {
@@ -429,6 +441,61 @@ test("lưu cookie mỗi 30 phút với cookie đã chuyển đổi", (t) => {
   assert.equal(b.saves.length, 0);
   t.mock.timers.tick(1);
   assert.deepEqual(b.saves, [["/d/credentials.json", { cookie: COOKIES, imei: "imei-1", userAgent: "ua-1" }]]);
+});
+
+test("credentials.json không bị thay từ ngoài → lưu định kỳ và khi stop vẫn chạy", (t) => {
+  const disk = fakeDisk();
+  const b = setup(t, { stat: disk.stat, saveCredentials: disk.saveCredentials });
+  t.mock.timers.tick(60 * MIN);
+  assert.equal(disk.saved, 2);
+  b.bot.stop();
+  assert.equal(disk.saved, 3);
+  assert.ok(disk.stats.every((p) => p === "/d/credentials.json"));
+  assert.ok(!b.errorLines().includes(REPLACED));
+});
+
+test("credentials.json bị thay từ ngoài (pm2 restart sau khi admin lưu phiên) → không ghi đè, mỗi lần một dòng log cố định", (t) => {
+  const disk = fakeDisk();
+  const b = setup(t, { stat: disk.stat, saveCredentials: disk.saveCredentials });
+  t.mock.timers.tick(30 * MIN);
+  assert.equal(disk.saved, 1);
+  disk.mtimeMs = 99_999; // the admin page saved a new login
+  t.mock.timers.tick(30 * MIN);
+  assert.equal(disk.saved, 1);
+  b.bot.stop(); // SIGTERM from pm2 restart
+  assert.equal(disk.saved, 1);
+  assert.equal(b.errorLines().filter((l) => l === REPLACED).length, 2);
+  assert.ok(!b.failures.some((f) => f.includes("phiên")), "not reported as a save failure");
+});
+
+test("credentials.json bị thay từ ngoài → die cũng không ghi đè", async (t) => {
+  const disk = fakeDisk();
+  const b = setup(t, { stat: disk.stat, saveCredentials: disk.saveCredentials });
+  disk.mtimeMs = 2000;
+  b.bot.die(1, "x");
+  await flush();
+  assert.deepEqual(b.exits, [1]);
+  assert.equal(disk.saved, undefined);
+  assert.ok(b.errorLines().includes(REPLACED));
+});
+
+test("credentials.json không có → vẫn ghi như trước", (t) => {
+  const disk = fakeDisk(null);
+  const b = setup(t, { stat: disk.stat, saveCredentials: disk.saveCredentials });
+  t.mock.timers.tick(30 * MIN);
+  assert.equal(disk.saved, 1);
+  t.mock.timers.tick(30 * MIN);
+  assert.equal(disk.saved, 2);
+  assert.ok(!b.errorLines().includes(REPLACED));
+});
+
+test("credentials.json không có lúc khởi động, xuất hiện từ ngoài sau đó → không ghi đè", (t) => {
+  const disk = fakeDisk(null);
+  const b = setup(t, { stat: disk.stat, saveCredentials: disk.saveCredentials });
+  disk.mtimeMs = 5000; // written by the admin page while the bot ran without a file
+  b.bot.stop();
+  assert.equal(disk.saved, undefined);
+  assert.ok(b.errorLines().includes(REPLACED));
 });
 
 test("lưu cookie lỗi → notify 'không lưu được phiên', bot vẫn chạy", (t) => {
