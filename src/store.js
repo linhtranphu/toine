@@ -41,6 +41,8 @@ export function openStore(dbPath) {
     );
     CREATE INDEX IF NOT EXISTS idx_messages_group_ts ON messages (group_id, ts);
     CREATE TABLE IF NOT EXISTS sync (group_id TEXT PRIMARY KEY, verified_ts INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS permissions (user_id TEXT NOT NULL, group_id TEXT NOT NULL, PRIMARY KEY (user_id, group_id));
+    CREATE TABLE IF NOT EXISTS groups (group_id TEXT PRIMARY KEY, name TEXT, updated_ts INTEGER NOT NULL);
   `);
   const insert = db.prepare(`INSERT OR IGNORE INTO messages
     (group_id, msg_id, sender_id, sender_name, ts, type, text, raw, source)
@@ -51,6 +53,12 @@ export function openStore(dbPath) {
     ON CONFLICT (group_id) DO UPDATE SET verified_ts = excluded.verified_ts`);
   const countAll = db.prepare("SELECT COUNT(*) AS n FROM messages");
   const countGroup = db.prepare("SELECT COUNT(*) AS n FROM messages WHERE group_id = ?");
+  const allowed = db.prepare("SELECT 1 FROM permissions WHERE user_id = ? AND group_id IN (?, '*')");
+  const recent = db.prepare(`SELECT ts, sender_name, text FROM messages
+    WHERE group_id = ? AND ts >= ? AND text IS NOT NULL AND undone = 0 ORDER BY ts, msg_id`);
+  const groupTs = db.prepare("SELECT updated_ts FROM groups WHERE group_id = ?");
+  const upsertGroup = db.prepare(`INSERT INTO groups (group_id, name, updated_ts) VALUES (?, ?, ?)
+    ON CONFLICT (group_id) DO UPDATE SET name = excluded.name, updated_ts = excluded.updated_ts`);
 
   return {
     save(r, source) {
@@ -61,6 +69,12 @@ export function openStore(dbPath) {
     verifiedTs(groupId) { return getVerified.get(groupId)?.verified_ts ?? null; },
     setVerifiedTs(groupId, ts) { setVerified.run(groupId, ts); },
     count(groupId) { return (groupId === undefined ? countAll.get() : countGroup.get(groupId)).n; },
+    canAsk(userId, groupId) { return allowed.get(userId, groupId) !== undefined; },
+    recentTexts(groupId, sinceTs) { return recent.all(groupId, sinceTs).map((r) => ({ ...r })); },
+    staleGroups(groupIds, olderThanTs) {
+      return groupIds.filter((id) => (groupTs.get(id)?.updated_ts ?? -Infinity) < olderThanTs);
+    },
+    setGroupName(groupId, name, ts) { upsertGroup.run(groupId, name, ts); },
     backup(destPath) { db.prepare("VACUUM INTO ?").run(destPath); },
     close() { db.close(); },
   };
