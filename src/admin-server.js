@@ -113,19 +113,98 @@ async function readForm(req, limit = MAX_BODY) {
   return new URLSearchParams(body);
 }
 
+// Inline only: the CSP allows no external stylesheet or font.
+const STYLE = `:root{--bg:#f6f7f9;--card:#fff;--text:#1f2328;--muted:#656d76;--border:#d8dee4;--accent:#0969da;--on-accent:#fff;--ok:#1a7f37;--ok-bg:#dafbe1;--err:#cf222e;--err-bg:#ffebe9}
+@media (prefers-color-scheme:dark){:root{--bg:#0d1117;--card:#161b22;--text:#e6edf3;--muted:#8d96a0;--border:#30363d;--accent:#2f81f7;--ok:#3fb950;--ok-bg:#12261e;--err:#f85149;--err-bg:#2d1214}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{background:var(--card);border-bottom:1px solid var(--border)}
+.bar,main{max-width:1180px;margin:auto;padding:12px 16px}
+.bar{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.brand{font-weight:600;font-size:16px}
+main{padding-top:24px;padding-bottom:32px}
+h1{font-size:20px;margin:0 0 16px}
+h2{font-size:15px;margin:0 0 12px}
+.card{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:16px;margin-bottom:20px}
+.card.flush{padding:0;overflow-x:auto}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;vertical-align:top;padding:12px 14px;border-bottom:1px solid var(--border)}
+th{font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);background:var(--bg)}
+tr:last-child td{border-bottom:0}
+td:first-child{font-weight:600}
+td.empty{font-weight:400;color:var(--muted);text-align:center;padding:24px}
+td a{word-break:break-all}
+input{font:inherit;color:inherit}
+input[type=password],input[type=url],input[type=text]{background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:6px 10px;min-width:0}
+input:focus-visible,button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+button{font:inherit;cursor:pointer;border:1px solid var(--border);background:var(--card);color:var(--text);border-radius:6px;padding:6px 12px;white-space:nowrap}
+button:hover{background:var(--bg)}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+button.primary:hover{filter:brightness(1.1)}
+button.danger{color:var(--err)}
+form{margin:0}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.row input{flex:1 1 180px}
+.actions{display:flex;flex-direction:column;gap:8px;min-width:280px}
+.stack{display:flex;flex-direction:column;gap:12px}
+.stack label{display:flex;flex-direction:column;gap:4px;font-weight:500}
+.badge{display:inline-block;white-space:nowrap;padding:1px 8px;border-radius:999px;font-size:12px;font-weight:500;border:1px solid var(--border);color:var(--muted)}
+.badge.ok{background:var(--ok-bg);color:var(--ok);border-color:transparent}
+.notice{padding:10px 14px;border-radius:6px;margin:0 0 20px;border:1px solid}
+.notice.ok{background:var(--ok-bg);color:var(--ok)}
+.notice.err{background:var(--err-bg);color:var(--err)}
+small,.muted{color:var(--muted)}
+a{color:var(--accent);text-decoration:none}
+a:hover{text-decoration:underline}
+.login{max-width:380px;margin:12vh auto;padding:0 16px}
+.checks{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:4px 16px;margin-bottom:12px}
+.checks label{display:flex;gap:8px;align-items:baseline;padding:4px 0}
+@media (max-width:720px){
+.bar,main{padding-left:12px;padding-right:12px}
+main{padding-top:16px}
+input[type=password],input[type=url],input[type=text]{font-size:16px;padding:9px 10px}
+button{padding:9px 14px}
+.card.flush{overflow-x:visible}
+.card.flush thead{display:none}
+.card.flush table,.card.flush tbody,.card.flush tr,.card.flush td{display:block}
+.card.flush tr{padding:8px 0;border-bottom:1px solid var(--border)}
+.card.flush tr:last-child{border-bottom:0}
+.card.flush td{border:0;padding:6px 14px;overflow-wrap:anywhere}
+.card.flush td:first-child{font-size:16px}
+.card.flush td:nth-child(n+2)::before{display:block;font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin-bottom:2px}
+.card.flush td:nth-child(2)::before{content:"Trạng thái"}
+.card.flush td:nth-child(3)::before{content:"Phiên Zalo"}
+.card.flush td:nth-child(4)::before{content:"Claude"}
+.card.flush td:nth-child(5)::before{content:"Đăng nhập QR"}
+.card.flush td:nth-child(6)::before{content:"Thao tác"}
+.actions{min-width:0}
+.checks{grid-template-columns:1fr}
+.checks label{padding:8px 0;overflow-wrap:anywhere}
+.login{margin-top:6vh}
+}`;
+
 const page = (title, body) => `<!doctype html>
 <html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${esc(title)}</title></head>
-<body style="font-family:sans-serif;max-width:1000px;margin:auto;padding:1em">
+<title>${esc(title)}</title><style>${STYLE}</style></head>
+<body>
 ${body}
 </body></html>`;
 
-const notice = (msg) => (Object.hasOwn(MESSAGES, msg) ? `<p id="msg"><b>${esc(MESSAGES[msg])}</b></p>\n` : "");
+// Signed-in pages: top bar with the logout button.
+const shell = (body) => `<header><div class="bar"><span class="brand">Toine · Quản trị bot</span>
+<form method="post" action="/admin/logout"><button>Đăng xuất</button></form></div></header>
+<main>
+${body}
+</main>`;
 
-const loginPage = (msg) => page("Đăng nhập admin", `<h2>Trang admin</h2>
-${notice(msg)}<form method="post" action="/admin/login">
+const OK_MSGS = new Set(["added", "claude-saved", "qr-created", "confirmed", "cancelled", "restarted", "started", "deleted", "access-saved"]);
+const notice = (msg) => (Object.hasOwn(MESSAGES, msg) ? `<p id="msg" class="notice ${OK_MSGS.has(msg) ? "ok" : "err"}" role="status">${esc(MESSAGES[msg])}</p>\n` : "");
+
+const loginPage = (msg) => page("Đăng nhập admin", `<div class="login"><div class="card">
+<h1>Toine · Quản trị bot</h1>
+${notice(msg)}<form method="post" action="/admin/login" class="stack">
 <label>Mật khẩu <input type="password" name="password" autocomplete="current-password" required autofocus></label>
-<button>Đăng nhập</button></form>`);
+<button class="primary">Đăng nhập</button></form></div></div>`);
 
 export function createAdminServer({ dataDir, publicUrl, auth, sessions, checkCredential, restartBot, removeBot, claudeBin = "claude", now = Date.now }) {
   // publicUrl may be a function: with --local the port is known only after listen.
@@ -148,8 +227,8 @@ export function createAdminServer({ dataDir, publicUrl, auth, sessions, checkCre
     const action = (what) => `/admin/tenants/${n}/${what}`;
     const c = t.claude;
     const claude = c
-      ? `${c.kind === "pro" ? "Pro" : "API key"} …${esc(c.last4)}, lưu ${time(c.savedAt)}${c.expiresAt ? `, hết hạn khoảng ${time(c.expiresAt)}` : ""}`
-      : "chưa có";
+      ? `<span class="badge ok">${c.kind === "pro" ? "Pro" : "API key"} …${esc(c.last4)}</span><br><small>lưu ${time(c.savedAt)}${c.expiresAt ? `, hết hạn khoảng ${time(c.expiresAt)}` : ""}</small>`
+      : `<span class="badge">chưa có</span>`;
     // the text is the bot's own notification (never a message or a secret), cut to 300 chars by notify.js
     const st = t.status;
     const status = !st ? "chưa có"
@@ -164,32 +243,34 @@ export function createAdminServer({ dataDir, publicUrl, auth, sessions, checkCre
     }
     if (s?.state === "confirming") {
       login += `<br>Tài khoản: <b>${esc(s.displayName)}</b>
-<form method="post" action="${action("confirm")}"><button name="decision" value="save">Lưu phiên</button> <button name="decision" value="cancel">Hủy</button></form>`;
+<form method="post" action="${action("confirm")}" class="row" style="margin-top:6px"><button class="primary" name="decision" value="save">Lưu phiên</button> <button class="danger" name="decision" value="cancel">Hủy</button></form>`;
     }
-    if (s?.state === "saved") login += "<br>Bấm “Khởi động lại bot” để bot dùng phiên mới.";
+    if (s?.state === "saved") login += "<br><small>Bấm “Khởi động lại bot” để bot dùng phiên mới.</small>";
     const restart = t.hasSession && isPm2SafeName(t.name) ? `
 <form method="post" action="${action("restart")}"><button>Khởi động lại bot</button></form>` : "";
-    return `<tr><td>${n}</td><td>${status}</td><td>${t.hasSession ? `có (${time(t.sessionSavedAt)})` : "chưa"}</td><td>${claude}</td><td>${login}</td><td>
-<form method="post" action="${action("claude")}"><input type="password" name="credential" autocomplete="new-password" placeholder="sk-ant-oat… hoặc sk-ant-api…" required> <button>${c ? "Đổi Claude" : "Lưu Claude"}</button></form>
-<form method="post" action="${action("qr")}"><button>Tạo link QR</button></form>${restart}
-<a href="${action("access")}">Quyền hỏi</a>
-<form method="post" action="${action("delete")}"><input name="confirm" placeholder="gõ tên bot để xóa" required autocomplete="off"> <button>Xóa bot</button></form></td></tr>`;
+    return `<tr><td>${n}</td><td>${status}</td><td>${t.hasSession ? `<span class="badge ok">có</span><br><small>${time(t.sessionSavedAt)}</small>` : `<span class="badge">chưa</span>`}</td><td>${claude}</td><td>${login || `<span class="muted">—</span>`}</td><td><div class="actions">
+<form method="post" action="${action("claude")}" class="row"><input type="password" name="credential" autocomplete="new-password" placeholder="sk-ant-oat… hoặc sk-ant-api…" aria-label="Token hoặc API key Claude" required> <button>${c ? "Đổi Claude" : "Lưu Claude"}</button></form>
+<div class="row"><form method="post" action="${action("qr")}"><button>Tạo link QR</button></form>${restart}
+<a href="${action("access")}">Quyền hỏi</a></div>
+<form method="post" action="${action("delete")}" class="row"><input type="text" name="confirm" placeholder="gõ tên bot để xóa" aria-label="Gõ tên bot để xóa" required autocomplete="off"> <button class="danger">Xóa bot</button></form></div></td></tr>`;
   };
 
   const dashboard = (msg) => {
     const status = new Map(sessions.status().map((s) => [s.tenant, s]));
     const rows = listTenants(dataDir).map((t) => row(t, status.get(t.name))).join("\n");
-    return page("Trang admin", `<h2>Trang admin</h2>
-${notice(msg)}<table border="1" cellpadding="6" style="border-collapse:collapse">
-<tr><th>Bot</th><th>Trạng thái</th><th>Phiên Zalo</th><th>Claude</th><th>Đăng nhập QR</th><th>Thao tác</th></tr>
-${rows}
-</table>
-<h3>Thêm bot</h3>
-<form method="post" action="/admin/tenants">
-<input name="name" placeholder="tên bot" required maxlength="64" pattern="[A-Za-z0-9_\\-]+" autocomplete="off">
-<input name="healthcheckUrl" type="url" placeholder="https://..." required autocomplete="off">
-<button>Thêm</button></form>
-<form method="post" action="/admin/logout" style="margin-top:2em"><button>Đăng xuất</button></form>
+    return page("Trang admin", shell(`<h1>Bot</h1>
+${notice(msg)}<div class="card flush"><table>
+<thead><tr><th>Bot</th><th>Trạng thái</th><th>Phiên Zalo</th><th>Claude</th><th>Đăng nhập QR</th><th>Thao tác</th></tr></thead>
+<tbody>
+${rows || `<tr><td colspan="6" class="empty">Chưa có bot nào. Thêm bot ở bên dưới.</td></tr>`}
+</tbody>
+</table></div>
+<div class="card"><h2>Thêm bot</h2>
+<form method="post" action="/admin/tenants" class="row">
+<input type="text" name="name" placeholder="Tên bot" aria-label="Tên bot" required maxlength="64" pattern="[A-Za-z0-9_\\-]+" autocomplete="off">
+<input name="healthcheckUrl" type="url" placeholder="Healthcheck URL (https://...)" aria-label="Healthcheck URL" required autocomplete="off">
+<button class="primary">Thêm bot</button></form>
+<p class="muted" style="margin:8px 0 0">Tên chỉ gồm chữ, số, - và _ (tối đa 64 ký tự).</p></div>
 <script>
 const state = () => fetch("/admin/state", { cache: "no-store" }).then((r) => r.text());
 const first = state().catch(() => null); // baseline right at load
@@ -200,7 +281,7 @@ setInterval(async () => {
     if (was !== null && now !== was && !busy) location.replace("/admin");
   } catch {}
 }, 3000);
-</script>`);
+</script>`));
   };
 
   // shortcut: one page with every group and member, no pagination, and each load scans all of messages synchronously (about 3.6 s at
@@ -208,22 +289,23 @@ setInterval(async () => {
   const accessPage = (name, msg) => {
     const n = esc(name);
     const data = readAccess(path.join(dataDir, name, "messages.sqlite"));
-    const head = `<p><a href="/admin">← Trang admin</a></p>
-<h2>Quyền hỏi — ${n}</h2>
+    const head = `<p style="margin:0 0 8px"><a href="/admin">← Danh sách bot</a></p>
+<h1>Quyền hỏi — ${n}</h1>
 ${notice(msg)}`;
-    if (!data) return page("Quyền hỏi", `${head}<p>Bot này chưa chạy lần nào nên chưa có dữ liệu. Hãy khởi động bot rồi quay lại.</p>`);
+    if (!data) return page("Quyền hỏi", shell(`${head}<div class="card"><p class="muted" style="margin:0">Bot này chưa chạy lần nào nên chưa có dữ liệu. Hãy khởi động bot rồi quay lại.</p></div>`));
     const label = (x) => esc(x.name?.trim() ? x.name : x.id); // null or blank name: the id
-    const box = (p, checked) => `<label><input type="checkbox" name="user_id" value="${esc(p.id)}"${checked ? " checked" : ""}> ${label(p)} <small>(${esc(p.id)})</small></label><br>`;
-    const groups = data.groups.map((g) => `<h3>${label(g)}</h3>
+    const box = (p, checked) => `<label><input type="checkbox" name="user_id" value="${esc(p.id)}"${checked ? " checked" : ""}> ${label(p)} <small>(${esc(p.id)})</small></label>`;
+    const list = (people) => (people.length ? `<div class="checks">\n${people.join("\n")}\n</div>` : `<p class="muted">Chưa có ai.</p>`);
+    const groups = data.groups.map((g) => `<div class="card"><h2>${label(g)}</h2>
 <form method="post" action="/admin/tenants/${n}/access/group"><input type="hidden" name="group_id" value="${esc(g.id)}">
-${g.members.map((m) => box(m, m.allowed)).join("\n")}
-<button>Lưu</button></form>`).join("\n");
-    return page("Quyền hỏi", `${head}<p>Một người chỉ hiện ở đây sau khi đã nhắn ít nhất một tin trong một group có bot.</p>
-<h3>Người hỏi mặc định (được hỏi ở mọi group)</h3>
+${list(g.members.map((m) => box(m, m.allowed)))}
+<button class="primary">Lưu</button></form></div>`).join("\n");
+    return page("Quyền hỏi", shell(`${head}<p class="muted">Một người chỉ hiện ở đây sau khi đã nhắn ít nhất một tin trong một group có bot.</p>
+<div class="card"><h2>Người hỏi mặc định (được hỏi ở mọi group)</h2>
 <form method="post" action="/admin/tenants/${n}/access/default">
-${data.people.map((p) => box(p, p.isDefault)).join("\n")}
-<button>Lưu</button></form>
-${groups}`);
+${list(data.people.map((p) => box(p, p.isDefault)))}
+<button class="primary">Lưu</button></form></div>
+${groups}`));
   };
 
   async function post(req, res, p) {

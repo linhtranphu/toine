@@ -797,7 +797,7 @@ test("quyền hỏi: bot không có → 404; kho chưa có → câu cố định
   const page = await s.call("GET", "/admin/tenants/lan/access", { cookie });
   assert.equal(page.status, 200);
   assert.ok(page.text.includes("Bot này chưa chạy lần nào nên chưa có dữ liệu. Hãy khởi động bot rồi quay lại."));
-  assert.ok(!page.text.includes("<form"));
+  assert.ok(!page.text.includes('action="/admin/tenants/lan/access/'), "no permission form; only the header's logout form");
   for (const p of ACCESS_POSTS) {
     const res = await s.call("POST", p, { cookie, form: { group_id: "g1", user_id: "u1" } });
     assert.equal(res.location, "/admin/tenants/lan/access?msg=access-failed");
