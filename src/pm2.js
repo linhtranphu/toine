@@ -20,12 +20,13 @@ function processNames(out) {
   return null;
 }
 
-// Restarts the bot under pm2, or starts it the first time. Never rejects.
+// One pm2 job on the process named `name`: reads the process list, then runs task({ run, has, isDone, save }).
+// task returns the result, or ends with save(result). Never rejects.
 // pm2's output is never logged or shown; the process list is read in memory only to look for this bot's name.
-export function restartBot({ name, runScript, spawn = child_process.spawn, timeoutMs = 30000 }) {
+function pm2Job({ name, spawn = child_process.spawn, timeoutMs = 30000 }, task) {
   if (!isPm2SafeName(name)) return Promise.resolve({ ok: false, reason: "FAILED" });
   return new Promise((resolve) => {
-    let child = null, done = false, started = false;
+    let child = null, done = false, saving = null;
     const finish = (result) => {
       if (done) return;
       done = true;
@@ -33,9 +34,9 @@ export function restartBot({ name, runScript, spawn = child_process.spawn, timeo
       resolve(result);
     };
     const timer = setTimeout(() => {
-      if (started) { // only `pm2 save` is late: the bot runs, and killing pm2 while it writes its dump could truncate it
+      if (saving) { // only `pm2 save` is late: the job itself is done, and killing pm2 while it writes its dump could truncate it
         console.error("pm2 save thất bại");
-        return finish({ ok: true, started: true });
+        return finish(saving);
       }
       try { child?.kill("SIGKILL"); } catch {}
       // the pm2 daemon may still be finishing the operation after this
@@ -59,26 +60,47 @@ export function restartBot({ name, runScript, spawn = child_process.spawn, timeo
       child.on("error", failed);
       child.on("close", (code) => r({ code, out }));
     });
+    const save = async (result) => {
+      saving = result;
+      if ((await run(["save"])).code !== 0 && !done) console.error("pm2 save thất bại");
+      finish(result);
+    };
 
     (async () => {
-      // Restart only a process with exactly this name, start only when there is none:
-      // a blind `pm2 start` after any failed restart could run a second copy of the bot.
       const list = await run(["jlist"], true);
       if (done) return;
       if (list.code === "ENOENT") return finish({ ok: false, reason: "NOT_INSTALLED" });
       const names = list.code === 0 ? processNames(list.out) : null;
       if (!names) return finish({ ok: false, reason: "FAILED" });
-      if (names.includes(name)) {
-        const { code } = await run(["restart", name]);
-        return finish(code === 0 ? { ok: true, started: false } : { ok: false, reason: "FAILED" });
-      }
-      // same command as the README
-      const { code } = await run(["start", runScript, "--name", name, "--exp-backoff-restart-delay=5000", "--stop-exit-codes", "2", "--", name]);
-      if (done) return;
-      if (code !== 0) return finish({ ok: false, reason: "FAILED" });
-      started = true;
-      if ((await run(["save"])).code !== 0 && !done) console.error("pm2 save thất bại");
-      finish({ ok: true, started: true });
+      const result = await task({ run, has: names.includes(name), isDone: () => done, save });
+      if (result) finish(result);
     })();
+  });
+}
+
+const FAILED = { ok: false, reason: "FAILED" };
+
+// Restarts the bot under pm2, or starts it the first time.
+export function restartBot({ name, runScript, spawn, timeoutMs }) {
+  // Restart only a process with exactly this name, start only when there is none:
+  // a blind `pm2 start` after any failed restart could run a second copy of the bot.
+  return pm2Job({ name, spawn, timeoutMs }, async ({ run, has, isDone, save }) => {
+    if (has) return (await run(["restart", name])).code === 0 ? { ok: true, started: false } : FAILED;
+    // same command as the README
+    const { code } = await run(["start", runScript, "--name", name, "--exp-backoff-restart-delay=5000", "--stop-exit-codes", "2", "--", name]);
+    if (isDone()) return;
+    if (code !== 0) return FAILED;
+    await save({ ok: true, started: true });
+  });
+}
+
+// Stops the bot and takes it off pm2's list; ok when pm2 has no process of that name.
+export function removeBot({ name, spawn, timeoutMs }) {
+  return pm2Job({ name, spawn, timeoutMs }, async ({ run, has, isDone, save }) => {
+    if (!has) return { ok: true };
+    const { code } = await run(["delete", name]);
+    if (isDone()) return;
+    if (code !== 0) return FAILED;
+    await save({ ok: true });
   });
 }

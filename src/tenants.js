@@ -20,6 +20,15 @@ function claudeInfo(env) {
   };
 }
 
+// The bot's latest ping as notify.js wrote it: { at: Date, ok, text }, or null when missing or malformed.
+function readStatus(file) {
+  try {
+    const s = JSON.parse(fs.readFileSync(file, "utf8"));
+    if (Number.isFinite(s?.at) && typeof s.ok === "boolean" && typeof s.text === "string") return { at: new Date(s.at), ok: s.ok, text: s.text };
+  } catch { /* never ran, or caught mid-write */ }
+  return null;
+}
+
 export function listTenants(dataDir) {
   let entries;
   try {
@@ -38,6 +47,7 @@ export function listTenants(dataDir) {
         name: d.name,
         hasSession: sessionSavedAt !== null,
         sessionSavedAt,
+        status: readStatus(path.join(dir, "status.json")),
         claude: claudeInfo(readEnvFile(path.join(dir, ".env"))),
       };
     })
@@ -66,4 +76,11 @@ export function setClaudeCredential(dataDir, name, kind, value, now = new Date()
     ? ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"]
     : ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"];
   updateEnvFile(path.join(dataDir, name, ".env"), { [set]: value, [clear]: null, CLAUDE_SAVED_AT: now.toISOString() });
+}
+
+// Moves the bot's whole directory to <dataDir>/.deleted-<name>-<ms>: gone from the page (a leading "." is no tenant name),
+// still on disk. Stop the bot first: it would keep writing into the moved files.
+export function removeTenant(dataDir, name, now = Date.now()) {
+  if (!isTenantName(name) || !listTenants(dataDir).some((t) => t.name === name)) throw new Error("không có đối tác này");
+  fs.renameSync(path.join(dataDir, name), path.join(dataDir, `.deleted-${name}-${now}`));
 }

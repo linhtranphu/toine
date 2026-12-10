@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { listTenants, addTenant, setClaudeCredential } from "../src/tenants.js";
+import { listTenants, addTenant, setClaudeCredential, removeTenant } from "../src/tenants.js";
 import { isTenantName, loadConfig } from "../src/config.js";
 
 let dir;
@@ -65,7 +65,7 @@ test("listTenants: claude none / pro / api / cả hai / ngày hỏng", () => {
   assert.equal(t.bad.claude.savedAt, null);
   const json = JSON.stringify(listTenants(dir));
   for (const secret of ["tok-PRO12345", "key-API98765", "https://hc.example"]) assert.ok(!json.includes(secret));
-  assert.deepEqual(Object.keys(t.none).sort(), ["claude", "hasSession", "name", "sessionSavedAt"]);
+  assert.deepEqual(Object.keys(t.none).sort(), ["claude", "hasSession", "name", "sessionSavedAt", "status"]);
 });
 
 test("addTenant: tạo thư mục 0o700, loadConfig đọc được", () => {
@@ -117,4 +117,25 @@ test("addTenant: tên bắt đầu bằng -, all, admin → tên không hợp l�
 test("đối tác cũ tên all/-x vẫn được liệt kê (chỉ chặn khi thêm mới)", () => {
   for (const n of ["all", "-x"]) mk(n);
   assert.deepEqual(listTenants(dir).map((t) => t.name), ["-x", "all"]);
+});
+
+test("listTenants: status theo status.json; thiếu, hỏng hoặc sai kiểu → null", () => {
+  for (const n of ["a", "b", "c", "d"]) mk(n);
+  fs.writeFileSync(path.join(dir, "a", "status.json"), JSON.stringify({ at: 1_800_000_000_000, ok: false, text: "mất kết nối" }));
+  fs.writeFileSync(path.join(dir, "b", "status.json"), "{\"at\": 1");
+  fs.writeFileSync(path.join(dir, "c", "status.json"), JSON.stringify({ at: "x", ok: 1, text: null }));
+  const [a, b, c, d] = listTenants(dir).map((t) => t.status);
+  assert.deepEqual(a, { at: new Date(1_800_000_000_000), ok: false, text: "mất kết nối" });
+  assert.deepEqual([b, c, d], [null, null, null]);
+});
+
+test("removeTenant: thư mục chuyển thành .deleted-<tên>-<ms>, còn nguyên dữ liệu, hết trong danh sách, thêm lại cùng tên được; tên lạ → lỗi", () => {
+  mk("lan"); mk("mai");
+  fs.writeFileSync(path.join(dir, "lan", "messages.sqlite"), "dữ liệu");
+  removeTenant(dir, "lan", 123);
+  assert.deepEqual(listTenants(dir).map((t) => t.name), ["mai"]);
+  assert.equal(fs.readFileSync(path.join(dir, ".deleted-lan-123", "messages.sqlite"), "utf8"), "dữ liệu");
+  addTenant(dir, "lan", "https://hc.example/x");
+  for (const bad of ["khong-co", "..", ".deleted-lan-123", ""]) assert.throws(() => removeTenant(dir, bad, 124), /không có đối tác này/);
+  assert.deepEqual(fs.readdirSync(dir).sort(), [".deleted-lan-123", "lan", "mai"]);
 });

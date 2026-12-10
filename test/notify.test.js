@@ -1,6 +1,9 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { createNotifier } from "../src/notify.js";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 
 const URL_ = "https://hc.example/ping/UUID";
 let calls, mode, notify, logSpy, errSpy;
@@ -99,4 +102,22 @@ test("hai lần notify cùng nội dung đều được gửi (không gộp trù
   calls = [];
   await notify("b");
   assert.deepEqual(calls.map((c) => c.body), ["[acme] b"]);
+});
+
+test("statusPath: mỗi ping ghi { at, ok, text } không lộ URL, cắt 300 ký tự; không ghi được thì vẫn ping", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "notify-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const statusPath = path.join(dir, "status.json");
+  const read = () => JSON.parse(fs.readFileSync(statusPath, "utf8"));
+  const n = createNotifier({ tenant: "acme", url: URL_, fetch: fakeFetch, statusPath, now: () => 42 });
+  await n(`lỗi ở ${URL_} ` + "x".repeat(400));
+  const s = read();
+  assert.deepEqual([s.at, s.ok, s.text.length], [42, false, 300]);
+  assert.ok(s.text.startsWith("lỗi ở *** x"));
+  await n.ok();
+  assert.deepEqual(read(), { at: 42, ok: true, text: "" });
+  const broken = createNotifier({ tenant: "acme", url: URL_, fetch: fakeFetch, statusPath: path.join(dir, "khong-co", "status.json") });
+  await broken("x");
+  await broken.ok();
+  assert.equal(calls.length, 4);
 });

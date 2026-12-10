@@ -23,7 +23,7 @@ after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 test("đọc cấu hình hợp lệ: chỉ cần HEALTHCHECK_URL", () => {
   makeTenant("acme", FULL);
   const c = loadConfig("acme", tmp);
-  assert.deepEqual(Object.keys(c).sort(), ["adminEnvPath", "backupDir", "claudeConfigDir", "credentialsPath", "dbPath", "dir", "envPath", "healthcheckUrl", "name", "qrPath"]);
+  assert.deepEqual(Object.keys(c).sort(), ["adminEnvPath", "backupDir", "claudeConfigDir", "credentialsPath", "dbPath", "dir", "envPath", "healthcheckUrl", "name", "qrPath", "statusPath"]);
   assert.equal(c.name, "acme");
   assert.equal(c.healthcheckUrl, "https://hc.example/ping/UUID");
   assert.equal(c.dbPath, path.join(tmp, "acme", "messages.sqlite"));

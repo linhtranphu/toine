@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { restartBot, isPm2SafeName } from "../src/pm2.js";
+import { restartBot, removeBot, isPm2SafeName } from "../src/pm2.js";
 
 // Fake spawn: `plan` gives each call's outcome — an exit code, "ENOENT", "throw", "hang",
 // or { out, code } for a command whose stdout is read (jlist).
@@ -130,4 +130,21 @@ test("tên pm2 có thể hiểu thành thứ khác (tùy chọn, all, namespace 
   }
   assert.equal(f.calls.length, 0);
   for (const name of ["lan", "a-b", "0a", "admin2", "x".repeat(64)]) assert.equal(isPm2SafeName(name), true, name);
+});
+
+test("removeBot: có tiến trình → pm2 delete <tên> rồi save; không có → ok, không chạy gì thêm; delete lỗi → FAILED; chưa cài pm2 → NOT_INSTALLED", async () => {
+  let f = fakeSpawn([jlist("admin", "lan"), 0, 0]);
+  assert.deepEqual(await removeBot({ name: "lan", spawn: f.spawn }), { ok: true });
+  assert.deepEqual(args(f), [["jlist"], ["delete", "lan"], ["save"]]);
+  f = fakeSpawn([jlist("admin", "lan2")]);
+  assert.deepEqual(await removeBot({ name: "lan", spawn: f.spawn }), { ok: true });
+  assert.equal(f.calls.length, 1);
+  f = fakeSpawn([jlist("lan"), 1]);
+  assert.deepEqual(await removeBot({ name: "lan", spawn: f.spawn }), { ok: false, reason: "FAILED" });
+  assert.equal(f.calls.length, 2);
+  f = fakeSpawn(["ENOENT"]);
+  assert.deepEqual(await removeBot({ name: "lan", spawn: f.spawn }), { ok: false, reason: "NOT_INSTALLED" });
+  f = fakeSpawn([]);
+  assert.deepEqual(await removeBot({ name: "all", spawn: f.spawn }), { ok: false, reason: "FAILED" });
+  assert.equal(f.calls.length, 0);
 });

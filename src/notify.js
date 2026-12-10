@@ -1,6 +1,9 @@
+import fs from "node:fs";
+
 const TIMEOUT_MS = 10_000;
 
-export function createNotifier({ tenant, url, fetch = globalThis.fetch }) {
+// statusPath: the latest ping is also written there, for the admin page's "Trạng thái" column.
+export function createNotifier({ tenant, url, fetch = globalThis.fetch, statusPath, now = Date.now }) {
   const base = url.replace(/\/+$/, "");
   const secrets = [url, base];
   try { secrets.push(new URL(url).host); } catch { /* url already in the list */ }
@@ -18,15 +21,23 @@ export function createNotifier({ tenant, url, fetch = globalThis.fetch }) {
     }
   }
 
+  // never throws: the status file is only a display
+  const record = (ok, text) => {
+    if (!statusPath) return;
+    try { fs.writeFileSync(statusPath, JSON.stringify({ at: now(), ok, text: redact(text).slice(0, 300) })); } catch { /* the ping still goes out */ }
+  };
+
   const notify = (text) => {
     const body = `[${tenant}] ${text}`;
     console.log(redact(body));
+    record(false, text);
     return ping(`${base}/fail`, body);
   };
 
   notify.ok = (text = "") => {
     const body = text ? `[${tenant}] ${text}` : "";
     if (body) console.log(redact(body));
+    record(true, text);
     return ping(base, body);
   };
 

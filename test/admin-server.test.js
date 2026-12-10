@@ -36,7 +36,7 @@ function assertSafe(res, p) {
 }
 
 // relative: the server gets dataDir as a path relative to the cwd, like the default DATA_DIR "tenants".
-async function setup(t, { check = async () => ({ ok: true }), restart = async () => ({ ok: true, started: false }), wrapSessions = (x) => x, relative = false } = {}) {
+async function setup(t, { check = async () => ({ ok: true }), restart = async () => ({ ok: true, started: false }), remove = async () => ({ ok: true }), wrapSessions = (x) => x, relative = false } = {}) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "admin-server-"));
   const clock = { t: 1_800_000_000_000 };
   const auth = createAuth({ passwordHash: HASH, now: () => clock.t });
@@ -44,11 +44,13 @@ async function setup(t, { check = async () => ({ ok: true }), restart = async ()
   const sessions = wrapSessions(createLoginSessions({ startLogin: (args) => new Promise((resolve) => starts.push({ ...args, finish: resolve })) }));
   const checks = [];
   const checkCredential = async (a) => { checks.push(a); return check(a); };
+  const removes = [];
+  const removeBot = async (a) => { removes.push(a); return remove(a); };
   const restarts = [];
   const restartBot = async (a) => { restarts.push(a); return restart(a); };
   const server = createAdminServer({
     dataDir: relative ? path.relative(process.cwd(), dataDir) : dataDir,
-    publicUrl: PUBLIC, auth, sessions, checkCredential, restartBot, claudeBin: "fake-claude", now: () => clock.t,
+    publicUrl: PUBLIC, auth, sessions, checkCredential, restartBot, removeBot, claudeBin: "fake-claude", now: () => clock.t,
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const { port } = server.address();
@@ -89,7 +91,7 @@ async function setup(t, { check = async () => ({ ok: true }), restart = async ()
     return `sid=${sid}`;
   };
   const dashboard = async (cookie, q = "") => (await call("GET", "/admin" + q, { cookie })).text;
-  return { dataDir, auth, sessions, starts, checks, restarts, call, login, dashboard, clock, port, server };
+  return { dataDir, auth, sessions, starts, checks, restarts, removes, call, login, dashboard, clock, port, server };
 }
 
 const snapshot = (dir) => fs.readdirSync(dir, { recursive: true }).sort().map((f) => {
@@ -97,8 +99,8 @@ const snapshot = (dir) => fs.readdirSync(dir, { recursive: true }).sort().map((f
   return fs.statSync(p).isFile() ? `${f}:${fs.readFileSync(p, "utf8")}` : f;
 }).join("\n");
 
-const POSTS = ["/admin/login", "/admin/logout", "/admin/tenants", "/admin/tenants/lan/claude", "/admin/tenants/lan/qr", "/admin/tenants/lan/confirm", "/admin/tenants/lan/restart"];
-const FORMS = { password: PW, name: "moi", healthcheckUrl: HC, credential: PRO, decision: "save" };
+const POSTS = ["/admin/login", "/admin/logout", "/admin/tenants", "/admin/tenants/lan/claude", "/admin/tenants/lan/qr", "/admin/tenants/lan/confirm", "/admin/tenants/lan/restart", "/admin/tenants/lan/delete"];
+const FORMS = { password: PW, name: "moi", healthcheckUrl: HC, credential: PRO, decision: "save", confirm: "lan" };
 
 test("không có cookie hoặc cookie sai: GET /admin là form đăng nhập, /admin/state 401, mọi POST 303 về /admin và không đổi gì", async (t) => {
   const s = await setup(t);
@@ -340,7 +342,7 @@ test("link hết hạn chưa từng mở → 'Link hết hạn'; đã có tên �
     { tenant: "d", state: "error", displayName: "", token: "f".repeat(32) },
   ];
   const page = await s.dashboard(cookie);
-  const cell = (n) => new RegExp(`<tr><td>${n}</td>(?:<td>.*?</td>){2}<td>(.*?)(?:<br>|</td>)`, "s").exec(page)[1];
+  const cell = (n) => new RegExp(`<tr><td>${n}</td>(?:<td>.*?</td>){3}<td>(.*?)(?:<br>|</td>)`, "s").exec(page)[1];
   assert.equal(cell("a"), "Link hết hạn");
   assert.equal(cell("b"), "Link hết hạn");
   assert.equal(cell("c"), "Đã hủy");
@@ -879,4 +881,64 @@ test("quyền hỏi: lỗi bất ngờ khi lưu → access-failed, có một dò
   assert.equal(res.location, "/admin/tenants/lan/access?msg=access-failed");
   assert.equal(logged.length, 1);
   assert.ok(!logged[0].includes("uid-rieng"));
+});
+
+test("cột Trạng thái: chưa có / đang chạy / không phản hồi sau 15 phút / sự cố (chữ được escape); nút Claude đổi nhãn khi đã có credential", async (t) => {
+  const s = await setup(t);
+  const cookie = await s.login();
+  for (const n of ["a", "b", "c", "d"]) addTenant(s.dataDir, n, HC);
+  const put = (n, st) => fs.writeFileSync(path.join(s.dataDir, n, "status.json"), JSON.stringify(st));
+  put("b", { at: s.clock.t - 15 * 60_000, ok: true, text: "" });
+  put("c", { at: s.clock.t - 15 * 60_000 - 1, ok: true, text: "" });
+  put("d", { at: s.clock.t, ok: false, text: "cần login lại: <b>phiên</b> bị từ chối" });
+  let page = await s.dashboard(cookie);
+  const cell = (n) => new RegExp(`<tr><td>${n}</td><td>(.*?)</td>`, "s").exec(page)[1];
+  assert.equal(cell("a"), "chưa có");
+  assert.match(cell("b"), /^Đang chạy \(ping /);
+  assert.match(cell("c"), /^Không phản hồi từ /);
+  assert.match(cell("d"), /^Sự cố lúc .*: cần login lại: &lt;b&gt;phiên&lt;\/b&gt; bị từ chối$/);
+  assert.ok(page.includes("<th>Trạng thái</th>"));
+  assert.ok(page.includes("<button>Lưu Claude</button>") && !page.includes("<button>Đổi Claude</button>"));
+  await s.call("POST", "/admin/tenants/a/claude", { cookie, form: { credential: PRO } });
+  page = await s.dashboard(cookie);
+  assert.ok(page.includes("<button>Đổi Claude</button>"));
+});
+
+test("xóa bot: gõ sai tên → delete-mismatch, không chạy gì; đúng tên → dừng pm2 rồi chuyển thư mục, hết trên trang", async (t) => {
+  const s = await setup(t);
+  const cookie = await s.login();
+  addTenant(s.dataDir, "lan", HC);
+  addTenant(s.dataDir, "mai", HC);
+  assert.ok((await s.dashboard(cookie)).includes('action="/admin/tenants/lan/delete"'));
+  for (const confirm of ["", "mai", "LAN", "lan2"]) {
+    assert.equal((await s.call("POST", "/admin/tenants/lan/delete", { cookie, form: { confirm } })).location, "/admin?msg=delete-mismatch");
+  }
+  assert.equal(s.removes.length, 0);
+  assert.ok(fs.existsSync(path.join(s.dataDir, "lan")));
+  assert.equal((await s.call("POST", "/admin/tenants/lan/delete", { cookie, form: { confirm: " lan " } })).location, "/admin?msg=deleted");
+  assert.deepEqual(s.removes, [{ name: "lan" }]);
+  assert.deepEqual(fs.readdirSync(s.dataDir).sort(), [`.deleted-lan-${s.clock.t}`, "mai"]);
+  assert.ok(fs.existsSync(path.join(s.dataDir, `.deleted-lan-${s.clock.t}`, ".env")));
+  const page = await s.dashboard(cookie, "?msg=deleted");
+  assert.ok(!page.includes("/admin/tenants/lan/") && page.includes("Đã xóa bot."));
+  assert.equal((await s.call("POST", "/admin/tenants/lan/delete", { cookie, form: { confirm: "lan" } })).status, 404);
+});
+
+test("xóa bot: pm2 lỗi hoặc treo → delete-failed, thư mục còn nguyên; chưa cài pm2 → vẫn xóa; đang đăng nhập QR → delete-busy", async (t) => {
+  let result = { ok: false, reason: "FAILED" };
+  const s = await setup(t, { remove: async () => result });
+  const cookie = await s.login();
+  addTenant(s.dataDir, "lan", HC);
+  const del = async () => (await s.call("POST", "/admin/tenants/lan/delete", { cookie, form: { confirm: "lan" } })).location;
+  assert.equal(await del(), "/admin?msg=delete-failed");
+  result = { ok: false, reason: "TIMEOUT" };
+  assert.equal(await del(), "/admin?msg=delete-failed");
+  assert.ok(fs.existsSync(path.join(s.dataDir, "lan", ".env")));
+  await s.call("POST", "/admin/tenants/lan/qr", { cookie, form: "" });
+  assert.equal(await del(), "/admin?msg=delete-busy");
+  assert.equal(s.removes.length, 2);
+  addTenant(s.dataDir, "mai", HC);
+  result = { ok: false, reason: "NOT_INSTALLED" };
+  assert.equal((await s.call("POST", "/admin/tenants/mai/delete", { cookie, form: { confirm: "mai" } })).location, "/admin?msg=deleted");
+  assert.ok(!fs.existsSync(path.join(s.dataDir, "mai")));
 });

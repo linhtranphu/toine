@@ -16,7 +16,7 @@ try {
   console.error(describeError(e));
   process.exit(2);
 }
-const notify = createNotifier({ tenant: config.name, url: config.healthcheckUrl });
+const notify = createNotifier({ tenant: config.name, url: config.healthcheckUrl, statusPath: config.statusPath });
 
 let store = null;
 let bot = null;

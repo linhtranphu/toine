@@ -3,7 +3,7 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { isTenantName } from "./config.js";
-import { listTenants, addTenant, setClaudeCredential } from "./tenants.js";
+import { listTenants, addTenant, setClaudeCredential, removeTenant } from "./tenants.js";
 import { credentialKind } from "./claude.js";
 import { isPm2SafeName } from "./pm2.js";
 import { describeError } from "./describe-error.js";
@@ -37,9 +37,15 @@ const MESSAGES = {
   "restart-NOT_INSTALLED": "Máy chưa cài pm2 (npm install -g pm2).",
   "restart-TIMEOUT": "pm2 không trả lời sau 30 giây.",
   "restart-FAILED": "Không khởi động được bot. Xem pm2 logs của bot đó.",
+  deleted: "Đã xóa bot. Dữ liệu của nó còn trong thư mục .deleted-… trên máy chủ.",
+  "delete-mismatch": "Chưa xóa: tên gõ vào ô xác nhận không khớp tên bot.",
+  "delete-busy": "Chưa xóa: bot này đang có một lần đăng nhập QR chưa xong.",
+  "delete-failed": "Không xóa được bot. Xem log của máy chủ.",
   "access-saved": "Đã lưu quyền hỏi.",
   "access-failed": "Không lưu được quyền hỏi.",
 };
+const STALE_MS = 15 * 60 * 1000; // the bot pings every 5 minutes while healthy; same margin as the healthchecks.io check
+const LOGIN_ACTIVE = ["pending", "running", "confirming"];
 const STATE_TEXT = {
   pending: "Chờ mở link",
   running: "Đang đăng nhập",
@@ -121,7 +127,7 @@ ${notice(msg)}<form method="post" action="/admin/login">
 <label>Mật khẩu <input type="password" name="password" autocomplete="current-password" required autofocus></label>
 <button>Đăng nhập</button></form>`);
 
-export function createAdminServer({ dataDir, publicUrl, auth, sessions, checkCredential, restartBot, claudeBin = "claude", now = Date.now }) {
+export function createAdminServer({ dataDir, publicUrl, auth, sessions, checkCredential, restartBot, removeBot, claudeBin = "claude", now = Date.now }) {
   // publicUrl may be a function: with --local the port is known only after listen.
   const base = () => (typeof publicUrl === "function" ? publicUrl() : publicUrl);
   const linkBase = () => base().replace(/\/+$/, "");
@@ -144,6 +150,12 @@ export function createAdminServer({ dataDir, publicUrl, auth, sessions, checkCre
     const claude = c
       ? `${c.kind === "pro" ? "Pro" : "API key"} …${esc(c.last4)}, lưu ${time(c.savedAt)}${c.expiresAt ? `, hết hạn khoảng ${time(c.expiresAt)}` : ""}`
       : "chưa có";
+    // the text is the bot's own notification (never a message or a secret), cut to 300 chars by notify.js
+    const st = t.status;
+    const status = !st ? "chưa có"
+      : !st.ok ? `Sự cố lúc ${time(st.at)}: ${esc(st.text)}`
+      : now() - st.at.getTime() > STALE_MS ? `Không phản hồi từ ${time(st.at)}`
+      : `Đang chạy (ping ${time(st.at)})`;
     const expired = (s?.state === "declined" || s?.state === "error") && !s.token && !s.displayName; // never opened
     let login = s ? esc(expired ? "Link hết hạn" : STATE_TEXT[s.state] ?? "") : "";
     if (s?.token) {
@@ -157,10 +169,11 @@ export function createAdminServer({ dataDir, publicUrl, auth, sessions, checkCre
     if (s?.state === "saved") login += "<br>Bấm “Khởi động lại bot” để bot dùng phiên mới.";
     const restart = t.hasSession && isPm2SafeName(t.name) ? `
 <form method="post" action="${action("restart")}"><button>Khởi động lại bot</button></form>` : "";
-    return `<tr><td>${n}</td><td>${t.hasSession ? `có (${time(t.sessionSavedAt)})` : "chưa"}</td><td>${claude}</td><td>${login}</td><td>
-<form method="post" action="${action("claude")}"><input type="password" name="credential" autocomplete="new-password" placeholder="sk-ant-oat… hoặc sk-ant-api…" required> <button>Lưu Claude</button></form>
+    return `<tr><td>${n}</td><td>${status}</td><td>${t.hasSession ? `có (${time(t.sessionSavedAt)})` : "chưa"}</td><td>${claude}</td><td>${login}</td><td>
+<form method="post" action="${action("claude")}"><input type="password" name="credential" autocomplete="new-password" placeholder="sk-ant-oat… hoặc sk-ant-api…" required> <button>${c ? "Đổi Claude" : "Lưu Claude"}</button></form>
 <form method="post" action="${action("qr")}"><button>Tạo link QR</button></form>${restart}
-<a href="${action("access")}">Quyền hỏi</a></td></tr>`;
+<a href="${action("access")}">Quyền hỏi</a>
+<form method="post" action="${action("delete")}"><input name="confirm" placeholder="gõ tên bot để xóa" required autocomplete="off"> <button>Xóa bot</button></form></td></tr>`;
   };
 
   const dashboard = (msg) => {
@@ -168,7 +181,7 @@ export function createAdminServer({ dataDir, publicUrl, auth, sessions, checkCre
     const rows = listTenants(dataDir).map((t) => row(t, status.get(t.name))).join("\n");
     return page("Trang admin", `<h2>Trang admin</h2>
 ${notice(msg)}<table border="1" cellpadding="6" style="border-collapse:collapse">
-<tr><th>Bot</th><th>Phiên Zalo</th><th>Claude</th><th>Đăng nhập QR</th><th>Thao tác</th></tr>
+<tr><th>Bot</th><th>Trạng thái</th><th>Phiên Zalo</th><th>Claude</th><th>Đăng nhập QR</th><th>Thao tác</th></tr>
 ${rows}
 </table>
 <h3>Thêm bot</h3>
@@ -214,7 +227,7 @@ ${groups}`);
   };
 
   async function post(req, res, p) {
-    const t = /^\/admin\/tenants\/([^/]+)\/(claude|qr|confirm|restart|access\/default|access\/group)$/.exec(p);
+    const t = /^\/admin\/tenants\/([^/]+)\/(claude|qr|confirm|restart|delete|access\/default|access\/group)$/.exec(p);
     if (!t && !["/admin/login", "/admin/logout", "/admin/tenants"].includes(p)) return send(res, 404);
     const sid = sidOf(req);
     if (p !== "/admin/login" && !auth.check(sid)) return redirect(res);
@@ -296,6 +309,24 @@ ${groups}`);
       try { r = await restartBot({ name }); } finally { restarting = false; }
       if (r?.ok) return redirect(res, r.started ? "started" : "restarted");
       return redirect(res, Object.hasOwn(MESSAGES, `restart-${r?.reason}`) ? `restart-${r.reason}` : "restart-FAILED");
+    }
+    if (t[2] === "delete") {
+      if (field("confirm") !== name) return redirect(res, "delete-mismatch");
+      // a login that finishes later would write its session into a directory that is gone
+      if (sessions.status().some((x) => x.tenant === name && LOGIN_ACTIVE.includes(x.state))) return redirect(res, "delete-busy");
+      if (restarting) return redirect(res, "restart-busy");
+      let r = { ok: true }; // a name pm2 cannot take was never started from this page
+      if (isPm2SafeName(name)) {
+        restarting = true;
+        try { r = await removeBot({ name }); } finally { restarting = false; }
+      }
+      // without pm2 there is no process to stop; any other failure may leave the bot running: keep its directory
+      if (!r?.ok && r?.reason !== "NOT_INSTALLED") return redirect(res, "delete-failed");
+      try { removeTenant(dataDir, name, now()); } catch (e) {
+        console.error(describeError(e));
+        return redirect(res, "delete-failed");
+      }
+      return redirect(res, "deleted");
     }
     const decision = field("decision");
     if (decision !== "save" && decision !== "cancel") return send(res, 400);
