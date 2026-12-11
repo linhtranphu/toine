@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { listTenants, addTenant, setClaudeCredential, removeTenant } from "../src/tenants.js";
+import { listTenants, addTenant, setClaudeCredential, removeTenant, pinAccount, rotateLoginToken } from "../src/tenants.js";
 import { isTenantName, loadConfig } from "../src/config.js";
 
 let dir;
@@ -65,7 +65,7 @@ test("listTenants: claude none / pro / api / cả hai / ngày hỏng", () => {
   assert.equal(t.bad.claude.savedAt, null);
   const json = JSON.stringify(listTenants(dir));
   for (const secret of ["tok-PRO12345", "key-API98765", "https://hc.example"]) assert.ok(!json.includes(secret));
-  assert.deepEqual(Object.keys(t.none).sort(), ["claude", "hasSession", "name", "sessionSavedAt", "status"]);
+  assert.deepEqual(Object.keys(t.none).sort(), ["claude", "hasSession", "loginToken", "name", "sessionSavedAt", "status", "zaloUid"]);
 });
 
 test("addTenant: tạo thư mục 0o700, loadConfig đọc được", () => {
@@ -138,4 +138,30 @@ test("removeTenant: thư mục chuyển thành .deleted-<tên>-<ms>, còn nguyê
   addTenant(dir, "lan", "https://hc.example/x");
   for (const bad of ["khong-co", "..", ".deleted-lan-123", ""]) assert.throws(() => removeTenant(dir, bad, 124), /không có đối tác này/);
   assert.deepEqual(fs.readdirSync(dir).sort(), [".deleted-lan-123", "lan", "mai"]);
+});
+
+test("pinAccount: ghi ZALO_UID và tạo LOGIN_TOKEN một lần, ghim lại giữ nguyên link; rotateLoginToken đổi link; uid lạ hoặc bot lạ → lỗi, không ghi", () => {
+  mk("lan");
+  assert.deepEqual([listTenants(dir)[0].zaloUid, listTenants(dir)[0].loginToken], [null, null]);
+  pinAccount(dir, "lan", "123456");
+  const first = listTenants(dir)[0];
+  assert.equal(first.zaloUid, "123456");
+  assert.match(first.loginToken, /^[0-9a-f]{32}$/);
+  pinAccount(dir, "lan", "777");
+  assert.deepEqual([listTenants(dir)[0].zaloUid, listTenants(dir)[0].loginToken], ["777", first.loginToken]);
+  rotateLoginToken(dir, "lan");
+  const rotated = listTenants(dir)[0].loginToken;
+  assert.match(rotated, /^[0-9a-f]{32}$/);
+  assert.notEqual(rotated, first.loginToken);
+  const before = fs.readFileSync(path.join(dir, "lan", ".env"), "utf8");
+  assert.ok(before.includes("HEALTHCHECK_URL=https://hc.example/secret-ping"));
+  for (const uid of ["", "12a", "1 2", null, 5, "1".repeat(33)]) assert.throws(() => pinAccount(dir, "lan", uid), /không hợp lệ/);
+  assert.throws(() => pinAccount(dir, "khong-co", "1"), /không có đối tác này/);
+  assert.throws(() => rotateLoginToken(dir, ".."), /không có đối tác này/);
+  assert.equal(fs.readFileSync(path.join(dir, "lan", ".env"), "utf8"), before);
+});
+
+test("listTenants: ZALO_UID / LOGIN_TOKEN sai dạng trong .env → null", () => {
+  mk("lan", "HEALTHCHECK_URL=https://hc.example/x\nZALO_UID=abc\nLOGIN_TOKEN=ngan\n");
+  assert.deepEqual([listTenants(dir)[0].zaloUid, listTenants(dir)[0].loginToken], [null, null]);
 });

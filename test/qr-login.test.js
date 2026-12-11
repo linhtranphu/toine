@@ -101,3 +101,16 @@ test("xóa file QR lỗi → vẫn trả saved, chỉ ghi log mô tả lỗi", a
   t.mock.restoreAll();
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test("confirm nhận mã tài khoản từ api.getOwnId(); trả 'wrong-account' → declined, trạng thái wrong-account, không có file phiên", async () => {
+  const zalo = { loginQR: async (o, cb) => { await happyZalo.loginQR(o, cb); return { getOwnId: () => 4242 }; } };
+  const seen = [];
+  const r = await qrLogin({ zalo, qrPath, credentialsPath, page, confirm: async (n, uid) => { seen.push([n, uid]); return "wrong-account"; } });
+  assert.equal(r, "declined");
+  assert.deepEqual(seen, [[seen[0]?.[0], "4242"]]);
+  assert.deepEqual(statuses.at(-1), ["wrong-account", seen[0][0]]);
+  assert.equal(fs.existsSync(credentialsPath), false);
+  const none = [];
+  await qrLogin({ zalo: happyZalo, qrPath, credentialsPath, page, confirm: async (n, uid) => { none.push(uid); return false; } });
+  assert.deepEqual(none, [null]); // no getOwnId: still asks, without an id
+});

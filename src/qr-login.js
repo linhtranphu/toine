@@ -14,7 +14,7 @@ export async function qrLogin({ zalo, qrPath, credentialsPath, page, confirm, ma
     event.actions.abort();
   };
   try {
-    await zalo.loginQR({ qrPath }, (event) => {
+    const api = await zalo.loginQR({ qrPath }, (event) => {
       switch (event.type) {
         case E.QRCodeGenerated:
           attempts++;
@@ -37,7 +37,14 @@ export async function qrLogin({ zalo, qrPath, credentialsPath, page, confirm, ma
     if (exhausted) return "exhausted";
     if (info) {
       page.setStatus("confirming", displayName);
-      if (await confirm(displayName)) {
+      let uid = null; // the account's Zalo id: what a fixed login link is pinned to
+      try { uid = String(api.getOwnId()); } catch { /* confirm decides without it */ }
+      const answer = await confirm(displayName, uid);
+      if (answer === "wrong-account") {
+        page.setStatus("wrong-account", displayName);
+        return "declined";
+      }
+      if (answer) {
         saveCredentials(credentialsPath, info);
         page.setStatus("done");
         return "saved";

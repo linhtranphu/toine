@@ -54,7 +54,7 @@ export function loadAdminSettings(dataDir, { local }) {
 // deps: { startLogin, checkCredential, restartBot, removeBot } (injected by tests; admin.js passes the real startLogin).
 export function buildAdmin({ dataDir, settings, deps }) {
   const auth = createAuth({ passwordHash: settings.passwordHash });
-  const sessions = createLoginSessions({ startLogin: deps.startLogin });
+  const sessions = createLoginSessions({ startLogin: deps.startLogin, onSaved: (x) => server.loginSaved(x) });
   const server = createAdminServer({
     dataDir,
     publicUrl: () => settings.publicUrl, // read per request: --local sets it after listen

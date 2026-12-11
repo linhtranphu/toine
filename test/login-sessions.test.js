@@ -21,7 +21,7 @@ test("token 32 ký tự hex; chỉ bắt đầu đăng nhập ở lần open đ�
   const token = sessions.create("lan");
   assert.match(token, /^[0-9a-f]{32}$/);
   assert.equal(calls.length, 0);
-  assert.deepEqual(stateOf("lan"), { tenant: "lan", state: "pending", displayName: "", token });
+  assert.deepEqual(stateOf("lan"), { tenant: "lan", state: "pending", displayName: "", token, auto: false });
   const page = sessions.open(token);
   assert.ok(page);
   assert.equal(sessions.open(token), page);
@@ -53,7 +53,7 @@ test("không tạo lần thứ hai khi pending/running/confirming; được tạ
   const token2 = sessions.create("lan");
   assert.notEqual(token2, token);
   assert.equal(sessions.open(token), null);
-  assert.deepEqual(stateOf("lan"), { tenant: "lan", state: "pending", displayName: "", token: token2 });
+  assert.deepEqual(stateOf("lan"), { tenant: "lan", state: "pending", displayName: "", token: token2, auto: false });
   assert.equal(sessions.status().length, 1);
   sessions.create("hoa"); // other tenants are independent
 });
@@ -100,7 +100,7 @@ test("sau 30 phút: open → null, confirm đang chờ → false, trạng thái 
   t.mock.timers.tick(1);
   assert.equal(await p, false);
   assert.equal(sessions.open(token), null);
-  assert.deepEqual(stateOf("lan"), { tenant: "lan", state: "declined", displayName: "Lan", token: null });
+  assert.deepEqual(stateOf("lan"), { tenant: "lan", state: "declined", displayName: "Lan", token: null, auto: false });
   calls[0].finish("declined");
   await flush();
   assert.equal(stateOf("lan").token, null);
@@ -127,7 +127,7 @@ test("xong rồi còn mở được thêm 1 phút, sau đó token null", async (
   assert.equal(stateOf("lan").token, token);
   t.mock.timers.tick(1);
   assert.equal(sessions.open(token), null);
-  assert.deepEqual(stateOf("lan"), { tenant: "lan", state: "saved", displayName: "", token: null });
+  assert.deepEqual(stateOf("lan"), { tenant: "lan", state: "saved", displayName: "", token: null, auto: false });
 });
 
 test("startLogin từ chối hoặc ném lỗi → error, không unhandled rejection", async (t) => {
@@ -185,11 +185,11 @@ test("đang running (chưa confirming) mà hết 30 phút → error, tạo đư�
   const token = sessions.create("lan");
   sessions.open(token);
   t.mock.timers.tick(30 * MIN);
-  assert.deepEqual(stateOf("lan"), { tenant: "lan", state: "error", displayName: "", token: null });
+  assert.deepEqual(stateOf("lan"), { tenant: "lan", state: "error", displayName: "", token: null, auto: false });
   const token2 = sessions.create("lan");
   calls[0].finish("saved"); // late settlement of the first login
   await flush();
-  assert.deepEqual(stateOf("lan"), { tenant: "lan", state: "pending", displayName: "", token: token2 });
+  assert.deepEqual(stateOf("lan"), { tenant: "lan", state: "pending", displayName: "", token: token2, auto: false });
   assert.equal(sessions.open(token), null);
 });
 
@@ -202,4 +202,43 @@ test("open(token, { start: false }) trả trang nhưng không bắt đầu đăn
   assert.equal(sessions.open(token), page);
   assert.equal(calls.length, 1);
   assert.equal(sessions.open("0".repeat(32), { start: false }), null);
+});
+
+test("pinnedUid: đúng tài khoản → true ngay, không cần decide, onSaved auto; sai tài khoản → 'wrong-account'; không ghim → onSaved kèm uid, auto false", async () => {
+  const saved = [];
+  const s = createLoginSessions({ startLogin, onSaved: (x) => saved.push(x) });
+  s.open(s.create("lan", { pinnedUid: "111" }));
+  assert.equal(s.status()[0].auto, true);
+  assert.equal(await calls[0].confirm("Lan", "222"), "wrong-account");
+  assert.equal(await calls[0].confirm("Lan", null), "wrong-account");
+  assert.equal(await calls[0].confirm("Lan", "111"), true);
+  assert.equal(s.decide("lan", true), false); // never waits for the operator
+  calls[0].finish("saved");
+  await flush();
+  assert.deepEqual(saved, [{ tenant: "lan", uid: "111", auto: true }]);
+
+  s.open(s.create("mai"));
+  const answer = calls[1].confirm("Mai", "333");
+  s.decide("mai", true);
+  assert.equal(await answer, true);
+  calls[1].finish("saved");
+  await flush();
+  assert.deepEqual(saved[1], { tenant: "mai", uid: "333", auto: false });
+
+  s.open(s.create("lan"));
+  calls[2].finish("declined");
+  await flush();
+  assert.equal(saved.length, 2);
+  s.stop();
+});
+
+test("onSaved ném lỗi hoặc từ chối → chỉ ghi log, không unhandled rejection", async (t) => {
+  const errors = t.mock.method(console, "error", () => {});
+  const s = createLoginSessions({ startLogin, onSaved: async () => { throw new Error("hỏng"); } });
+  s.open(s.create("lan"));
+  calls[0].finish("saved");
+  await flush();
+  assert.equal(errors.mock.calls.length, 1);
+  assert.equal(s.status()[0].state, "saved");
+  s.stop();
 });

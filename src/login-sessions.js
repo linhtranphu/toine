@@ -9,7 +9,8 @@ const CONFIRM_MS = 5 * 60 * 1000;
 const ACTIVE = new Set(["pending", "running", "confirming"]);
 
 // In-memory QR login sessions, one per tenant, for the admin server.
-export function createLoginSessions({ startLogin, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout }) {
+// onSaved({ tenant, uid, auto }) runs after a login saved its session; auto = accepted by a pinned account, no operator involved.
+export function createLoginSessions({ startLogin, onSaved, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout }) {
   const sessions = new Map(); // tenant → session
   const timers = new Set();
 
@@ -38,8 +39,10 @@ export function createLoginSessions({ startLogin, now = Date.now, setTimer = set
     if (s.token) keepFor(s, GRACE_MS); // an expired link is never revived
   };
 
-  const confirmFor = (s) => (name) => new Promise((resolve) => {
+  const confirmFor = (s) => (name, uid = null) => new Promise((resolve) => {
+    s.uid = uid;
     if (!s.token) return resolve(false);
+    if (s.pinnedUid) return resolve(uid === s.pinnedUid ? true : "wrong-account"); // the fixed link: only the registered account, nobody to ask
     s.state = "confirming";
     s.displayName = sanitizeName(name);
     const timer = later(CONFIRM_MS, () => s.resolve(false));
@@ -52,12 +55,13 @@ export function createLoginSessions({ startLogin, now = Date.now, setTimer = set
   });
 
   return {
-    create(tenant) {
+    // pinnedUid: accept exactly this Zalo account without asking the operator.
+    create(tenant, { pinnedUid = null } = {}) {
       const old = sessions.get(tenant);
       if (old && ACTIVE.has(old.state)) throw new Error("đang có một lần đăng nhập cho đối tác này");
       if (old) cancel(old.expireTimer);
       const token = crypto.randomBytes(16).toString("hex");
-      const s = { tenant, token, page: createQrPage({ tenant, token, basePath: "/q" }), state: "pending", displayName: "", resolve: null };
+      const s = { tenant, token, page: createQrPage({ tenant, token, basePath: "/q" }), state: "pending", displayName: "", resolve: null, pinnedUid, uid: null };
       keepFor(s, LINK_MS);
       sessions.set(tenant, s);
       return token;
@@ -79,7 +83,11 @@ export function createLoginSessions({ startLogin, now = Date.now, setTimer = set
         const { tenant, page } = found;
         new Promise((r) => r(startLogin({ tenant, page, confirm: confirmFor(found) })))
           .catch((e) => { console.error(describeError(e)); return "error"; })
-          .then((result) => finish(found, result));
+          .then((result) => {
+            finish(found, result);
+            if (result === "saved" && onSaved) return onSaved({ tenant, uid: found.uid, auto: Boolean(found.pinnedUid) });
+          })
+          .catch((e) => console.error(describeError(e)));
       }
       return found.page;
     },
@@ -92,7 +100,7 @@ export function createLoginSessions({ startLogin, now = Date.now, setTimer = set
     },
 
     status() {
-      return [...sessions.values()].map(({ tenant, state, displayName, token }) => ({ tenant, state, displayName, token }));
+      return [...sessions.values()].map(({ tenant, state, displayName, token, pinnedUid }) => ({ tenant, state, displayName, token, auto: Boolean(pinnedUid) }));
     },
 
     stop() {

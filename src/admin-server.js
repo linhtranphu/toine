@@ -1,9 +1,10 @@
 // Internet-facing admin page (behind a Cloudflare tunnel). Every request is hostile: nothing from a request is reflected except through fixed message codes.
+import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { isTenantName } from "./config.js";
-import { listTenants, addTenant, setClaudeCredential, removeTenant } from "./tenants.js";
+import { listTenants, addTenant, setClaudeCredential, removeTenant, pinAccount, rotateLoginToken } from "./tenants.js";
 import { credentialKind } from "./claude.js";
 import { isPm2SafeName } from "./pm2.js";
 import { describeError } from "./describe-error.js";
@@ -41,11 +42,14 @@ const MESSAGES = {
   "delete-mismatch": "Chưa xóa: tên gõ vào ô xác nhận không khớp tên bot.",
   "delete-busy": "Chưa xóa: bot này đang có một lần đăng nhập QR chưa xong.",
   "delete-failed": "Không xóa được bot. Xem log của máy chủ.",
+  "link-rotated": "Đã đổi link cố định. Link cũ không còn dùng được.",
+  "link-failed": "Không đổi được link cố định.",
   "access-saved": "Đã lưu quyền hỏi.",
   "access-failed": "Không lưu được quyền hỏi.",
 };
 const STALE_MS = 15 * 60 * 1000; // the bot pings every 5 minutes while healthy; same margin as the healthchecks.io check
 const LOGIN_ACTIVE = ["pending", "running", "confirming"];
+const PUBLIC_LOGINS_PER_HOUR = 6;
 const STATE_TEXT = {
   pending: "Chờ mở link",
   running: "Đang đăng nhập",
@@ -214,6 +218,7 @@ export function createAdminServer({ dataDir, publicUrl, auth, sessions, checkCre
   let checking = false; // one credential check at a time for the whole server
   let restarting = false; // one pm2 command at a time
   let lastOriginLog = -Infinity;
+  const publicStarts = new Map(); // tenant → times its fixed link started a login in the last hour
 
   // Percent-decoded, validated name of an existing tenant, or null.
   const tenantFrom = (segment) => {
@@ -245,7 +250,12 @@ export function createAdminServer({ dataDir, publicUrl, auth, sessions, checkCre
       login += `<br>Tài khoản: <b>${esc(s.displayName)}</b>
 <form method="post" action="${action("confirm")}" class="row" style="margin-top:6px"><button class="primary" name="decision" value="save">Lưu phiên</button> <button class="danger" name="decision" value="cancel">Hủy</button></form>`;
     }
-    if (s?.state === "saved") login += "<br><small>Bấm “Khởi động lại bot” để bot dùng phiên mới.</small>";
+    if (s?.state === "saved") login += `<br><small>${s.auto ? "Bot được tự khởi động lại." : "Bấm “Khởi động lại bot” để bot dùng phiên mới."}</small>`;
+    if (t.zaloUid && t.loginToken) {
+      const link = `${linkBase()}/l/${t.loginToken}`;
+      login += `<br><small>Link cố định (chỉ tài khoản Zalo ${esc(t.zaloUid)} quét được, không cần xác nhận):</small> <a href="${esc(link)}">${esc(link)}</a>
+<form method="post" action="${action("newlink")}" class="row" style="margin-top:6px"><button>Đổi link</button></form>`;
+    }
     const restart = t.hasSession && isPm2SafeName(t.name) ? `
 <form method="post" action="${action("restart")}"><button>Khởi động lại bot</button></form>` : "";
     return `<tr><td>${n}</td><td>${status}</td><td>${t.hasSession ? `<span class="badge ok">có</span><br><small>${time(t.sessionSavedAt)}</small>` : `<span class="badge">chưa</span>`}</td><td>${claude}</td><td>${login || `<span class="muted">—</span>`}</td><td><div class="actions">
@@ -309,7 +319,7 @@ ${groups}`));
   };
 
   async function post(req, res, p) {
-    const t = /^\/admin\/tenants\/([^/]+)\/(claude|qr|confirm|restart|delete|access\/default|access\/group)$/.exec(p);
+    const t = /^\/admin\/tenants\/([^/]+)\/(claude|qr|confirm|restart|delete|newlink|access\/default|access\/group)$/.exec(p);
     if (!t && !["/admin/login", "/admin/logout", "/admin/tenants"].includes(p)) return send(res, 404);
     const sid = sidOf(req);
     if (p !== "/admin/login" && !auth.check(sid)) return redirect(res);
@@ -392,6 +402,13 @@ ${groups}`));
       if (r?.ok) return redirect(res, r.started ? "started" : "restarted");
       return redirect(res, Object.hasOwn(MESSAGES, `restart-${r?.reason}`) ? `restart-${r.reason}` : "restart-FAILED");
     }
+    if (t[2] === "newlink") {
+      try { rotateLoginToken(dataDir, name); } catch (e) {
+        console.error(describeError(e));
+        return redirect(res, "link-failed");
+      }
+      return redirect(res, "link-rotated");
+    }
     if (t[2] === "delete") {
       if (field("confirm") !== name) return redirect(res, "delete-mismatch");
       // a login that finishes later would write its session into a directory that is gone
@@ -418,7 +435,7 @@ ${groups}`));
 
   async function handle(req, res) {
     const [p, query = ""] = (req.url ?? "").split(/\?(.*)/s);
-    const isQ = /^\/q(\/|$)/.test(p);
+    const isQ = /^\/[ql](\/|$)/.test(p);
     if (isQ && req.method !== "GET") return send(res, 404, NO_REFERRER);
     if (req.method === "POST") {
       if (req.headers.origin !== new URL(base()).origin) { // before any other work
@@ -447,6 +464,24 @@ ${groups}`));
       if (!name) return send(res, 404);
       return send(res, 200, HTML, accessPage(name, new URLSearchParams(query).get("msg")));
     }
+    // The bot's fixed link: starts (or rejoins) a login that only the pinned Zalo account can complete, then hands over to /q.
+    const l = /^\/l\/([0-9a-f]{32})$/.exec(p);
+    if (l) {
+      const given = Buffer.from(l[1]);
+      const t = listTenants(dataDir).find((x) => x.zaloUid && x.loginToken && crypto.timingSafeEqual(Buffer.from(x.loginToken), given));
+      if (!t) return send(res, 404, NO_REFERRER);
+      let token = sessions.status().find((x) => x.tenant === t.name && x.token && LOGIN_ACTIVE.includes(x.state))?.token;
+      if (!token) {
+        // shortcut: in-memory count per bot, reset by an admin restart; move the limit to Cloudflare if links get hammered.
+        const recent = (publicStarts.get(t.name) ?? []).filter((at) => now() - at < 3_600_000);
+        if (recent.length >= PUBLIC_LOGINS_PER_HOUR) {
+          return send(res, 429, { ...NO_REFERRER, ...HTML }, page("Đăng nhập Zalo", "<p>Link này vừa được mở quá nhiều lần. Hãy thử lại sau một giờ.</p>"));
+        }
+        token = sessions.create(t.name, { pinnedUid: t.zaloUid });
+        publicStarts.set(t.name, [...recent, now()]);
+      }
+      return send(res, 302, { ...NO_REFERRER, Location: `/q/${token}` });
+    }
     const q = /^\/q\/([^/]+)(\/qr\.png|\/state)?$/.exec(p);
     // only the page's own requests (/state, /qr.png) start the login: a chat link preview fetches the HTML only
     const qrPage = q && sessions.open(q[1], { start: q[2] !== undefined });
@@ -468,6 +503,21 @@ ${groups}`));
     else socket.destroy();
   });
   // These bound receiving the request only; the 60-second credential check happens after, while responding.
+  // For createLoginSessions' onSaved. Never rejects.
+  server.loginSaved = async ({ tenant, uid, auto }) => {
+    try {
+      if (uid) pinAccount(dataDir, tenant, uid); // the operator's own confirmation (re)pins; an auto login already matches
+      if (!auto || !isPm2SafeName(tenant)) return;
+      for (let i = 0; restarting && i < 60; i++) await new Promise((r) => setTimeout(r, 1000)); // another pm2 command is running
+      if (restarting) return console.error("không tự khởi động lại được bot sau khi đăng nhập: pm2 đang bận");
+      let r;
+      restarting = true;
+      try { r = await restartBot({ name: tenant }); } finally { restarting = false; }
+      if (!r?.ok) console.error("không tự khởi động lại được bot sau khi đăng nhập");
+    } catch (e) {
+      console.error(describeError(e));
+    }
+  };
   server.headersTimeout = 15_000;
   server.requestTimeout = 15_000;
   return server;

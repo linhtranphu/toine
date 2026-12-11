@@ -1,9 +1,12 @@
 import { isPm2SafeName } from "./pm2.js";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { isTenantName } from "./config.js";
 import { readEnvFile, updateEnvFile } from "./env-file.js";
 
+const UID_RE = /^\d{1,32}$/;
+const TOKEN_RE = /^[0-9a-f]{32}$/;
 const YEAR_MS = 365 * 24 * 60 * 60 * 1000;
 
 function claudeInfo(env) {
@@ -41,6 +44,7 @@ export function listTenants(dataDir) {
     .filter((d) => d.isDirectory() && isTenantName(d.name) && fs.existsSync(path.join(dataDir, d.name, ".env")))
     .map((d) => {
       const dir = path.join(dataDir, d.name);
+      const env = readEnvFile(path.join(dir, ".env"));
       let sessionSavedAt = null;
       try { sessionSavedAt = fs.statSync(path.join(dir, "credentials.json")).mtime; } catch { /* no session */ }
       return {
@@ -48,7 +52,10 @@ export function listTenants(dataDir) {
         hasSession: sessionSavedAt !== null,
         sessionSavedAt,
         status: readStatus(path.join(dir, "status.json")),
-        claude: claudeInfo(readEnvFile(path.join(dir, ".env"))),
+        claude: claudeInfo(env),
+        // the fixed login link works only when both are set (see pinAccount)
+        zaloUid: UID_RE.test(env.ZALO_UID ?? "") ? env.ZALO_UID : null,
+        loginToken: TOKEN_RE.test(env.LOGIN_TOKEN ?? "") ? env.LOGIN_TOKEN : null,
       };
     })
     .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
@@ -83,4 +90,24 @@ export function setClaudeCredential(dataDir, name, kind, value, now = new Date()
 export function removeTenant(dataDir, name, now = Date.now()) {
   if (!isTenantName(name) || !listTenants(dataDir).some((t) => t.name === name)) throw new Error("không có đối tác này");
   fs.renameSync(path.join(dataDir, name), path.join(dataDir, `.deleted-${name}-${now}`));
+}
+
+const newToken = () => crypto.randomBytes(16).toString("hex");
+const find = (dataDir, name) => {
+  const t = isTenantName(name) ? listTenants(dataDir).find((x) => x.name === name) : null;
+  if (!t) throw new Error("không có đối tác này");
+  return t;
+};
+
+// Records the Zalo account the operator accepted for this bot and gives the bot its fixed login link (kept when it has one).
+export function pinAccount(dataDir, name, uid) {
+  const t = find(dataDir, name);
+  if (typeof uid !== "string" || !UID_RE.test(uid)) throw new Error("mã tài khoản Zalo không hợp lệ");
+  updateEnvFile(path.join(dataDir, name, ".env"), { ZALO_UID: uid, LOGIN_TOKEN: t.loginToken ?? newToken() });
+}
+
+// The old fixed link stops working at once.
+export function rotateLoginToken(dataDir, name) {
+  find(dataDir, name);
+  updateEnvFile(path.join(dataDir, name, ".env"), { LOGIN_TOKEN: newToken() });
 }

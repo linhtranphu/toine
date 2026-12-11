@@ -6,6 +6,7 @@ const STATUS_TEXT = {
   scanned: "Đã quét. Hãy xác nhận trên điện thoại.",
   done: "Đăng nhập xong. Có thể đóng trang này.",
   declined: "Đã hủy. Có thể đóng trang này.",
+  "wrong-account": "Sai tài khoản Zalo: bot này chỉ nhận đúng tài khoản đã đăng ký. Mở lại link rồi quét bằng tài khoản đó.",
   exhausted: "Hết số lần thử. Hãy báo người vận hành.",
   confirming: "Đã xác nhận trên điện thoại. Đang chờ bên cung cấp dịch vụ xác nhận...",
 };

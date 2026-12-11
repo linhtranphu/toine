@@ -8,7 +8,7 @@ import path from "node:path";
 import { createAdminServer } from "../src/admin-server.js";
 import { hashPassword, createAuth } from "../src/admin-auth.js";
 import { createLoginSessions } from "../src/login-sessions.js";
-import { addTenant } from "../src/tenants.js";
+import { addTenant, pinAccount, listTenants } from "../src/tenants.js";
 import { readEnvFile } from "../src/env-file.js";
 import { openStore } from "../src/store.js";
 import { DatabaseSync } from "node:sqlite";
@@ -29,7 +29,7 @@ function assertSafe(res, p) {
   for (const h of ["cache-control", "x-content-type-options", "referrer-policy", "content-security-policy"]) assert.ok(res.headers[h], `${h} on ${res.status}`);
   assert.equal(res.headers["cache-control"], "no-store");
   assert.equal(res.headers["x-content-type-options"], "nosniff");
-  assert.equal(res.headers["referrer-policy"], /^\/q(\/|$)/.test(p) ? "no-referrer" : "same-origin", p);
+  assert.equal(res.headers["referrer-policy"], /^\/[ql](\/|$)/.test(p) ? "no-referrer" : "same-origin", p);
   for (const d of ["default-src 'none'", "form-action 'self'", "frame-ancestors 'none'"]) assert.ok(res.headers["content-security-policy"].includes(d), `${d} on ${res.status}`);
   const exposed = res.text + "\n" + (res.headers.location ?? "");
   for (const s of [...SECRETS, ...seenSids]) assert.ok(!exposed.includes(s), "secret leaked");
@@ -454,7 +454,7 @@ test("/admin/state: JSON của status() không có token", async (t) => {
   const res = await s.call("GET", "/admin/state", { cookie });
   assert.equal(res.status, 200);
   assert.match(res.headers["content-type"], /^application\/json/);
-  assert.deepEqual(JSON.parse(res.text), [{ tenant: "lan", state: "pending", displayName: "" }]);
+  assert.deepEqual(JSON.parse(res.text), [{ tenant: "lan", state: "pending", displayName: "", auto: false }]);
   assert.ok(!res.text.includes(token));
   assert.ok(!res.text.includes("token"));
 });
@@ -941,4 +941,74 @@ test("xóa bot: pm2 lỗi hoặc treo → delete-failed, thư mục còn nguyên
   result = { ok: false, reason: "NOT_INSTALLED" };
   assert.equal((await s.call("POST", "/admin/tenants/mai/delete", { cookie, form: { confirm: "mai" } })).location, "/admin?msg=deleted");
   assert.ok(!fs.existsSync(path.join(s.dataDir, "mai")));
+});
+
+test("link cố định: bot chưa ghim hoặc token lạ → 404; đã ghim → 302 sang /q của một phiên auto, mở lại dùng chung phiên; quá 6 lần một giờ → 429", async (t) => {
+  const s = await setup(t);
+  addTenant(s.dataDir, "lan", HC);
+  addTenant(s.dataDir, "mai", HC);
+  pinAccount(s.dataDir, "lan", "123456");
+  const token = listTenants(s.dataDir).find((x) => x.name === "lan").loginToken;
+  for (const p of ["/l/" + "0".repeat(32), "/l/" + token.toUpperCase(), "/l/" + token + "/x", "/l/"]) assert.equal((await s.call("GET", p)).status, 404, p);
+  assert.equal((await s.call("POST", "/l/" + token, { form: "" })).status, 404);
+  assert.equal(s.sessions.status().length, 0);
+
+  const first = await s.call("GET", "/l/" + token);
+  assert.equal(first.status, 302);
+  assert.match(first.location, /^\/q\/[0-9a-f]{32}$/);
+  assert.deepEqual(s.sessions.status().map((x) => [x.tenant, x.state, x.auto]), [["lan", "pending", true]]);
+  assert.equal((await s.call("GET", "/l/" + token)).location, first.location);
+  assert.equal(s.starts.length, 0); // the redirect alone starts no login
+  assert.equal((await s.call("GET", first.location + "/state")).status, 200);
+  assert.equal(await s.starts[0].confirm("Lan", "999"), "wrong-account");
+  assert.equal(await s.starts[0].confirm("Lan", "123456"), true);
+
+  for (let i = 1; i < 6; i++) {
+    s.starts.at(-1).finish("declined");
+    await new Promise((r) => setImmediate(r));
+    const again = await s.call("GET", "/l/" + token);
+    assert.equal(again.status, 302, `lần ${i + 1}`);
+    await s.call("GET", again.location + "/state");
+  }
+  s.starts.at(-1).finish("declined");
+  await new Promise((r) => setImmediate(r));
+  const limited = await s.call("GET", "/l/" + token);
+  assert.equal(limited.status, 429);
+  assert.match(limited.text, /thử lại sau một giờ/);
+  s.clock.t += 3_600_000;
+  assert.equal((await s.call("GET", "/l/" + token)).status, 302);
+});
+
+test("link cố định: dashboard hiện link và mã tài khoản; Đổi link → link cũ 404, link mới chạy; chưa đăng nhập không đổi được", async (t) => {
+  const s = await setup(t);
+  const cookie = await s.login();
+  addTenant(s.dataDir, "lan", HC);
+  assert.ok(!(await s.dashboard(cookie)).includes("/l/"));
+  pinAccount(s.dataDir, "lan", "123456");
+  const tokenOf = () => listTenants(s.dataDir)[0].loginToken;
+  const old = tokenOf();
+  const page = await s.dashboard(cookie);
+  assert.ok(page.includes(`href="${PUBLIC}/l/${old}"`) && page.includes("123456") && page.includes('action="/admin/tenants/lan/newlink"'));
+  assert.equal((await s.call("POST", "/admin/tenants/lan/newlink", { form: "" })).location, "/admin");
+  assert.equal(tokenOf(), old);
+  assert.equal((await s.call("POST", "/admin/tenants/lan/newlink", { cookie, form: "" })).location, "/admin?msg=link-rotated");
+  assert.notEqual(tokenOf(), old);
+  assert.equal((await s.call("GET", "/l/" + old)).status, 404);
+  assert.equal((await s.call("GET", "/l/" + tokenOf())).status, 302);
+});
+
+test("loginSaved: ghim tài khoản vừa lưu; auto → tự khởi động lại đúng bot đó, người vận hành xác nhận → không; lỗi chỉ ghi log", async (t) => {
+  const errors = t.mock.method(console, "error", () => {});
+  const s = await setup(t);
+  addTenant(s.dataDir, "lan", HC);
+  await s.server.loginSaved({ tenant: "lan", uid: "123456", auto: false });
+  assert.equal(listTenants(s.dataDir)[0].zaloUid, "123456");
+  assert.equal(s.restarts.length, 0);
+  await s.server.loginSaved({ tenant: "lan", uid: "123456", auto: true });
+  assert.deepEqual(s.restarts, [{ name: "lan" }]);
+  assert.equal(errors.mock.calls.length, 0);
+  await s.server.loginSaved({ tenant: "khong-co", uid: "1", auto: true });
+  await s.server.loginSaved({ tenant: "lan", uid: null, auto: false });
+  assert.equal(errors.mock.calls.length, 1);
+  assert.equal(s.restarts.length, 1);
 });
