@@ -10,6 +10,8 @@ import { isPm2SafeName } from "./pm2.js";
 import { describeError } from "./describe-error.js";
 import { readAccess, saveDefault, saveGroup } from "./access-db.js";
 import { STALE_MS } from "./alerts.js";
+import { readInstructions, writeInstructions, MAX_INSTRUCTIONS } from "./instructions.js";
+import { DEFAULT_INSTRUCTIONS } from "./ask.js";
 
 const MAX_BODY = 8 * 1024;
 const MAX_ACCESS_BODY = 64 * 1024; // the permission forms carry one field per ticked member
@@ -47,6 +49,8 @@ const MESSAGES = {
   "link-failed": "Không đổi được link cố định.",
   "alert-code": "Đã tạo mã cảnh báo — xem cột Trạng thái.",
   "alert-code-failed": "Không tạo được mã cảnh báo.",
+  "instructions-saved": "Đã lưu chỉ dẫn. Bot dùng chỉ dẫn mới từ câu hỏi kế tiếp.",
+  "instructions-failed": "Không lưu được chỉ dẫn (tối đa 4000 ký tự).",
   "access-saved": "Đã lưu quyền hỏi.",
   "access-failed": "Không lưu được quyền hỏi.",
 };
@@ -141,7 +145,9 @@ td:first-child{font-weight:600}
 td.empty{font-weight:400;color:var(--muted);text-align:center;padding:24px}
 td a{word-break:break-all}
 input{font:inherit;color:inherit}
-input[type=password],input[type=url],input[type=text]{background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:6px 10px;min-width:0}
+input[type=password],input[type=url],input[type=text],textarea{background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:6px 10px;min-width:0}
+textarea{font:inherit;color:inherit;width:100%;min-height:220px;resize:vertical}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;margin:0}
 input:focus-visible,button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 button{font:inherit;cursor:pointer;border:1px solid var(--border);background:var(--card);color:var(--text);border-radius:6px;padding:6px 12px;white-space:nowrap}
 button:hover{background:var(--bg)}
@@ -203,7 +209,7 @@ const shell = (body) => `<header><div class="bar"><span class="brand">Toine · Q
 ${body}
 </main>`;
 
-const OK_MSGS = new Set(["added", "claude-saved", "qr-created", "confirmed", "cancelled", "restarted", "started", "deleted", "access-saved", "alert-code"]);
+const OK_MSGS = new Set(["added", "claude-saved", "qr-created", "confirmed", "cancelled", "restarted", "started", "deleted", "access-saved", "alert-code", "instructions-saved"]);
 const notice = (msg) => (Object.hasOwn(MESSAGES, msg) ? `<p id="msg" class="notice ${OK_MSGS.has(msg) ? "ok" : "err"}" role="status">${esc(MESSAGES[msg])}</p>\n` : "");
 
 const loginPage = (msg) => page("Đăng nhập admin", `<div class="login"><div class="card">
@@ -266,7 +272,7 @@ export function createAdminServer({ dataDir, publicUrl, auth, sessions, checkCre
 <form method="post" action="${action("claude")}" class="row"><input type="password" name="credential" autocomplete="new-password" placeholder="sk-ant-oat… hoặc sk-ant-api…" aria-label="Token hoặc API key Claude" required> <button>${c ? "Đổi Claude" : "Lưu Claude"}</button></form>
 <div class="row"><form method="post" action="${action("qr")}"><button>Tạo link QR</button></form>${restart}
 ${alertsEnabled ? `<form method="post" action="${action("alertcode")}"><button>Tạo mã cảnh báo</button></form>` : ""}
-<a href="${action("access")}">Quyền hỏi</a></div>
+<a href="${action("access")}">Quyền hỏi</a> <a href="${action("instructions")}">Chỉ dẫn${readInstructions(path.join(dataDir, t.name, "instructions.txt")) ? " (riêng)" : ""}</a></div>
 <form method="post" action="${action("delete")}" class="row"><input type="text" name="confirm" placeholder="gõ tên bot để xóa" aria-label="Gõ tên bot để xóa" required autocomplete="off"> <button class="danger">Xóa bot</button></form></div></td></tr>`;
   };
 
@@ -274,7 +280,8 @@ ${alertsEnabled ? `<form method="post" action="${action("alertcode")}"><button>T
     const status = new Map(sessions.status().map((s) => [s.tenant, s]));
     const rows = listTenants(dataDir).map((t) => row(t, status.get(t.name))).join("\n");
     return page("Trang admin", shell(`<h1>Bot</h1>
-${notice(msg)}<div class="card flush"><table>
+${notice(msg)}<p><a href="/admin/instructions">Chỉ dẫn chung cho mọi bot</a></p>
+<div class="card flush"><table>
 <thead><tr><th>Bot</th><th>Trạng thái</th><th>Phiên Zalo</th><th>Claude</th><th>Đăng nhập QR</th><th>Thao tác</th></tr></thead>
 <tbody>
 ${rows || `<tr><td colspan="6" class="empty">Chưa có bot nào. Thêm bot ở bên dưới.</td></tr>`}
@@ -323,15 +330,32 @@ ${list(data.people.map((p) => box(p, p.isDefault)))}
 ${groups}`));
   };
 
+  // name null: the general instructions. The saved text is the operator's own; it is escaped like every other value.
+  const instructionsFile = (name) => (name ? path.join(dataDir, name, "instructions.txt") : path.join(dataDir, "instructions.txt"));
+  const instructionsPage = (name, msg) => {
+    const general = readInstructions(instructionsFile(null));
+    const inEffect = name
+      ? `<div class="card"><h2>Chỉ dẫn chung ${general ? "" : "(mặc định có sẵn) "}— dùng khi ô trên để trống</h2><pre>${esc(general ?? DEFAULT_INSTRUCTIONS)}</pre></div>`
+      : `<div class="card"><h2>Mặc định có sẵn — dùng khi ô trên để trống</h2><pre>${esc(DEFAULT_INSTRUCTIONS)}</pre></div>`;
+    return page("Chỉ dẫn", shell(`<p style="margin:0 0 8px"><a href="/admin">← Danh sách bot</a></p>
+<h1>${name ? `Chỉ dẫn riêng — ${esc(name)}` : "Chỉ dẫn chung cho mọi bot"}</h1>
+${notice(msg)}<p class="muted">Chỉ dẫn cho bot biết cách trả lời khi được hỏi trong group (vai trò, giọng văn, việc cần chú ý). ${name ? "Để trống thì bot này dùng chỉ dẫn chung." : "Áp dụng cho mọi bot không có chỉ dẫn riêng."} Tin nhắn trong group không thay đổi được chỉ dẫn này. Không ghi mật khẩu hay token vào đây.</p>
+<div class="card"><form method="post" action="${name ? `/admin/tenants/${esc(name)}/instructions` : "/admin/instructions"}" class="stack">
+<textarea name="instructions" maxlength="${MAX_INSTRUCTIONS}" aria-label="Chỉ dẫn">${esc(readInstructions(instructionsFile(name)) ?? "")}</textarea>
+<div><button class="primary">Lưu</button></div></form></div>
+${inEffect}`));
+  };
+
   async function post(req, res, p) {
-    const t = /^\/admin\/tenants\/([^/]+)\/(claude|qr|confirm|restart|delete|newlink|alertcode|access\/default|access\/group)$/.exec(p);
-    if (!t && !["/admin/login", "/admin/logout", "/admin/tenants"].includes(p)) return send(res, 404);
+    const t = /^\/admin\/tenants\/([^/]+)\/(claude|qr|confirm|restart|delete|newlink|alertcode|instructions|access\/default|access\/group)$/.exec(p);
+    if (!t && !["/admin/login", "/admin/logout", "/admin/tenants", "/admin/instructions"].includes(p)) return send(res, 404);
     const sid = sidOf(req);
     if (p !== "/admin/login" && !auth.check(sid)) return redirect(res);
     const name = t ? tenantFrom(t[1]) : null;
     if (t && !name) return send(res, 404);
     const isAccess = t?.[2].startsWith("access/");
-    const form = await readForm(req, isAccess ? MAX_ACCESS_BODY : MAX_BODY);
+    const isInstructions = p.endsWith("/instructions"); // 4000 Vietnamese characters, percent-encoded
+    const form = await readForm(req, isAccess || isInstructions ? MAX_ACCESS_BODY : MAX_BODY);
     if (typeof form === "number") return send(res, form, form === 413 ? { Connection: "close" } : {});
     const field = (k) => (form.get(k) ?? "").trim();
 
@@ -343,6 +367,14 @@ ${groups}`));
     if (p === "/admin/logout") {
       auth.logout(sid);
       return redirect(res, null, { "Set-Cookie": `sid=; ${COOKIE}; Max-Age=0` });
+    }
+    if (isInstructions) {
+      let ok = true;
+      try { writeInstructions(instructionsFile(name), form.get("instructions") ?? ""); } catch (e) {
+        if (e?.message !== "quá dài") console.error(describeError(e));
+        ok = false;
+      }
+      return send(res, 303, { Location: `${name ? `/admin/tenants/${name}/instructions` : "/admin/instructions"}?msg=${ok ? "instructions-saved" : "instructions-failed"}` });
     }
     if (p === "/admin/tenants") {
       try { addTenant(dataDir, field("name"), field("healthcheckUrl")); } catch (e) {
@@ -468,6 +500,13 @@ ${groups}`));
       if (!auth.check(sidOf(req))) return send(res, 401);
       const body = JSON.stringify(sessions.status().map(({ token, ...s }) => s));
       return send(res, 200, { "Content-Type": "application/json" }, body);
+    }
+    const ins = /^\/admin(?:\/tenants\/([^/]+))?\/instructions$/.exec(p);
+    if (ins) {
+      if (!auth.check(sidOf(req))) return redirect(res);
+      const name = ins[1] === undefined ? null : tenantFrom(ins[1]);
+      if (ins[1] !== undefined && !name) return send(res, 404);
+      return send(res, 200, HTML, instructionsPage(name, new URLSearchParams(query).get("msg")));
     }
     const a = /^\/admin\/tenants\/([^/]+)\/access$/.exec(p);
     if (a) {

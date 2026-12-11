@@ -28,6 +28,8 @@ export function loadConfig(tenantName, dataDir = process.env.DATA_DIR ?? "tenant
     qrPath: path.join(dir, "qr.png"),
     backupDir: path.join(dir, "backups"),
     statusPath: path.join(dir, "status.json"),
+    instructionsPath: path.join(dir, "instructions.txt"),
+    defaultInstructionsPath: path.join(dataDir, "instructions.txt"),
     healthcheckUrl,
   };
 }

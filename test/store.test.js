@@ -149,7 +149,13 @@ test("recentTexts: loại group khác, tin thu hồi, text null, tin cũ; sắp 
   save("6", { ts: "600" }); s.markUndone("g1", "6");
   save("7", { ts: "100" });
   assert.deepEqual(s.recentTexts("g1", 200), [
-    { ts: 200, sender_name: "An", text: "a" }, { ts: 300, sender_name: "An", text: "b" }, { ts: 300, sender_name: "An", text: "c" }]);
+    { ts: 200, sender_id: "u1", sender_name: "An", text: "a" }, { ts: 300, sender_id: "u1", sender_name: "An", text: "b" }, { ts: 300, sender_id: "u1", sender_name: "An", text: "c" }]);
+});
+test("senders: mỗi tài khoản một dòng với tên mới nhất, chỉ group được hỏi, bỏ người không có tên", () => {
+  const save = (id, { uid, dName, ...o }) => { const m = msg(id, o); Object.assign(m.data, { uidFrom: uid, dName }); s.save(toRow(m), "live"); };
+  save("s1", { ts: "100", uid: "u1", dName: "Tên cũ" }); save("s2", { ts: "300", uid: "u1", dName: "Tên mới" }); save("s3", { ts: "200", uid: "u1", dName: "Tên giữa" });
+  save("s4", { ts: "100", uid: "u2", dName: null }); save("s5", { ts: "100", uid: "u3", dName: "Khác", g: "g2" });
+  assert.deepEqual(s.senders("g1"), [{ sender_id: "u1", sender_name: "Tên mới" }]);
 });
 test("recentTexts có limit: chỉ trả limit tin mới nhất, vẫn tăng dần theo ts rồi msg_id", () => {
   const save = (id, ts) => s.save(toRow(msg(id, { ts: String(ts), content: `t${id}` })), "live");

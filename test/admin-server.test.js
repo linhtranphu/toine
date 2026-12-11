@@ -997,6 +997,36 @@ test("link cố định: dashboard hiện link và mã tài khoản; Đổi link
   assert.equal((await s.call("GET", "/l/" + tokenOf())).status, 302);
 });
 
+test("chỉ dẫn: trang chung và trang riêng từng bot; lưu, hiện lại (escape), để trống → xóa file; quá dài → từ chối; chưa đăng nhập → không đọc không ghi", async (t) => {
+  const s = await setup(t);
+  addTenant(s.dataDir, "lan", HC);
+  const own = path.join(s.dataDir, "lan", "instructions.txt"), general = path.join(s.dataDir, "instructions.txt");
+  for (const p of ["/admin/instructions", "/admin/tenants/lan/instructions"]) {
+    assert.equal((await s.call("GET", p)).location, "/admin");
+    assert.equal((await s.call("POST", p, { form: { instructions: "x" } })).location, "/admin");
+  }
+  assert.ok(!fs.existsSync(own) && !fs.existsSync(general));
+  const cookie = await s.login();
+  assert.equal((await s.call("GET", "/admin/tenants/khong-co/instructions", { cookie })).status, 404);
+  assert.ok((await s.dashboard(cookie)).includes('<a href="/admin/tenants/lan/instructions">Chỉ dẫn</a>'));
+
+  assert.equal((await s.call("POST", "/admin/instructions", { cookie, form: { instructions: "Chung: xưng tôi.\r\n<b>x</b>" } })).location, "/admin/instructions?msg=instructions-saved");
+  assert.equal(fs.readFileSync(general, "utf8"), "Chung: xưng tôi.\n<b>x</b>\n");
+  let page = (await s.call("GET", "/admin/tenants/lan/instructions", { cookie })).text;
+  assert.ok(page.includes("Chung: xưng tôi.\n&lt;b&gt;x&lt;/b&gt;") && !page.includes("<b>x</b>"));
+
+  assert.equal((await s.call("POST", "/admin/tenants/lan/instructions", { cookie, form: { instructions: "Riêng của Lan" } })).location, "/admin/tenants/lan/instructions?msg=instructions-saved");
+  assert.equal(fs.readFileSync(own, "utf8"), "Riêng của Lan\n");
+  page = (await s.call("GET", "/admin/tenants/lan/instructions?msg=instructions-saved", { cookie })).text;
+  assert.ok(page.includes(">Riêng của Lan</textarea>") && page.includes("Đã lưu chỉ dẫn"));
+  assert.ok((await s.dashboard(cookie)).includes("Chỉ dẫn (riêng)"));
+
+  assert.equal((await s.call("POST", "/admin/tenants/lan/instructions", { cookie, form: { instructions: "a".repeat(4001) } })).location, "/admin/tenants/lan/instructions?msg=instructions-failed");
+  assert.equal(fs.readFileSync(own, "utf8"), "Riêng của Lan\n");
+  assert.equal((await s.call("POST", "/admin/tenants/lan/instructions", { cookie, form: { instructions: "  " } })).location, "/admin/tenants/lan/instructions?msg=instructions-saved");
+  assert.ok(!fs.existsSync(own));
+});
+
 test("cảnh báo Zalo: tắt → không có nút; bật → Tạo mã cảnh báo hiện mã, tên người nhận được escape; chưa đăng nhập không tạo được", async (t) => {
   const off = await setup(t);
   addTenant(off.dataDir, "lan", HC);
