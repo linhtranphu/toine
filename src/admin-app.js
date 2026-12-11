@@ -6,6 +6,8 @@ import { createLoginSessions } from "./login-sessions.js";
 import { createAdminServer } from "./admin-server.js";
 import { TUNNEL_NAME_RE } from "./tunnel.js";
 import { checkCredential as realCheck } from "./claude.js";
+import { createZaloBot } from "./zalo-bot.js";
+import { createAlerts } from "./alerts.js";
 import { restartBot as realRestart, removeBot as realRemove } from "./pm2.js";
 
 const RUN_SCRIPT = fileURLToPath(new URL("./run.js", import.meta.url));
@@ -39,7 +41,10 @@ export function loadAdminSettings(dataDir, { local }) {
     throw new Error(`ADMIN_PASSWORD_HASH trong ${file} sai dạng (mọi lần đăng nhập sẽ bị báo sai mật khẩu). Đặt lại: npm run admin -- --set-password`);
   }
   const claudeBin = get("CLAUDE_BIN") || "claude";
-  if (local) return { passwordHash, publicUrl: null, tunnelName: null, claudeBin };
+  // optional: token of the Zalo Bot Platform bot that sends alerts; it goes into request URLs
+  const zaloBotToken = get("ZALO_BOT_TOKEN") || null;
+  if (zaloBotToken && !/^[A-Za-z0-9:._-]+$/.test(zaloBotToken)) throw new Error(`ZALO_BOT_TOKEN trong ${file} sai dạng`);
+  if (local) return { passwordHash, publicUrl: null, tunnelName: null, claudeBin, zaloBotToken };
   const tunnelName = get("TUNNEL_NAME");
   if (!tunnelName) throw new Error(`thiếu TUNNEL_NAME trong ${file}.\n${TUNNEL_HELP}`);
   if (!TUNNEL_NAME_RE.test(tunnelName)) throw new Error(`TUNNEL_NAME không hợp lệ (chỉ chữ, số, . _ -, không bắt đầu bằng - hoặc .) trong ${file}`);
@@ -48,7 +53,7 @@ export function loadAdminSettings(dataDir, { local }) {
   if (!/^https:\/\/[^/?#\s]+$/.test(publicUrl) || !URL.canParse(publicUrl)) {
     throw new Error(`PUBLIC_URL phải bắt đầu bằng https:// và chỉ gồm tên miền, không có đường dẫn, dấu / ở cuối hay tham số (trong ${file})`);
   }
-  return { passwordHash, publicUrl, tunnelName, claudeBin };
+  return { passwordHash, publicUrl, tunnelName, claudeBin, zaloBotToken };
 }
 
 // deps: { startLogin, checkCredential, restartBot, removeBot } (injected by tests; admin.js passes the real startLogin).
@@ -63,7 +68,11 @@ export function buildAdmin({ dataDir, settings, deps }) {
     checkCredential: deps.checkCredential ?? realCheck,
     restartBot: deps.restartBot ?? (({ name }) => realRestart({ name, runScript: RUN_SCRIPT })),
     removeBot: deps.removeBot ?? realRemove,
+    alertsEnabled: Boolean(settings.zaloBotToken),
     claudeBin: settings.claudeBin,
   });
-  return { server, sessions };
+  const alerts = settings.zaloBotToken
+    ? createAlerts({ dataDir, bot: createZaloBot({ token: settings.zaloBotToken }), publicUrl: () => settings.publicUrl })
+    : null;
+  return { server, sessions, alerts };
 }

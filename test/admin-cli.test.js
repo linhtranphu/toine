@@ -33,6 +33,12 @@ test("loadAdminSettings: file đầy đủ", (t) => {
   assert.equal(s.publicUrl, "https://chatbot.tplinh.io.vn");
   assert.equal(s.tunnelName, "toine");
   assert.equal(s.claudeBin, "/usr/bin/wrap");
+  assert.equal(s.zaloBotToken, null);
+  write(d, { ZALO_BOT_TOKEN: "123456789:abc-XYZ_1" });
+  assert.equal(loadAdminSettings(d, { local: false }).zaloBotToken, "123456789:abc-XYZ_1");
+  write(d, { ZALO_BOT_TOKEN: "123/../x" });
+  assert.throws(() => loadAdminSettings(d, { local: true }), (e) => /ZALO_BOT_TOKEN/.test(e.message) && !e.message.includes("123/"));
+  write(d, { ZALO_BOT_TOKEN: null });
   write(d, { CLAUDE_BIN: null });
   assert.equal(loadAdminSettings(d, { local: false }).claudeBin, "claude");
 });

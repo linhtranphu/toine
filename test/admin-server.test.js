@@ -8,7 +8,7 @@ import path from "node:path";
 import { createAdminServer } from "../src/admin-server.js";
 import { hashPassword, createAuth } from "../src/admin-auth.js";
 import { createLoginSessions } from "../src/login-sessions.js";
-import { addTenant, pinAccount, listTenants } from "../src/tenants.js";
+import { addTenant, pinAccount, listTenants, linkAlert } from "../src/tenants.js";
 import { readEnvFile } from "../src/env-file.js";
 import { openStore } from "../src/store.js";
 import { DatabaseSync } from "node:sqlite";
@@ -36,7 +36,7 @@ function assertSafe(res, p) {
 }
 
 // relative: the server gets dataDir as a path relative to the cwd, like the default DATA_DIR "tenants".
-async function setup(t, { check = async () => ({ ok: true }), restart = async () => ({ ok: true, started: false }), remove = async () => ({ ok: true }), wrapSessions = (x) => x, relative = false } = {}) {
+async function setup(t, { check = async () => ({ ok: true }), restart = async () => ({ ok: true, started: false }), remove = async () => ({ ok: true }), wrapSessions = (x) => x, relative = false, alertsEnabled = false } = {}) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "admin-server-"));
   const clock = { t: 1_800_000_000_000 };
   const auth = createAuth({ passwordHash: HASH, now: () => clock.t });
@@ -50,7 +50,7 @@ async function setup(t, { check = async () => ({ ok: true }), restart = async ()
   const restartBot = async (a) => { restarts.push(a); return restart(a); };
   const server = createAdminServer({
     dataDir: relative ? path.relative(process.cwd(), dataDir) : dataDir,
-    publicUrl: PUBLIC, auth, sessions, checkCredential, restartBot, removeBot, claudeBin: "fake-claude", now: () => clock.t,
+    publicUrl: PUBLIC, auth, sessions, checkCredential, restartBot, removeBot, alertsEnabled, claudeBin: "fake-claude", now: () => clock.t,
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const { port } = server.address();
@@ -995,6 +995,26 @@ test("link cố định: dashboard hiện link và mã tài khoản; Đổi link
   assert.notEqual(tokenOf(), old);
   assert.equal((await s.call("GET", "/l/" + old)).status, 404);
   assert.equal((await s.call("GET", "/l/" + tokenOf())).status, 302);
+});
+
+test("cảnh báo Zalo: tắt → không có nút; bật → Tạo mã cảnh báo hiện mã, tên người nhận được escape; chưa đăng nhập không tạo được", async (t) => {
+  const off = await setup(t);
+  addTenant(off.dataDir, "lan", HC);
+  assert.ok(!(await off.dashboard(await off.login())).includes("alertcode"));
+
+  const s = await setup(t, { alertsEnabled: true });
+  const cookie = await s.login();
+  addTenant(s.dataDir, "lan", HC);
+  const alert = () => listTenants(s.dataDir)[0].alert;
+  assert.ok((await s.dashboard(cookie)).includes("chưa có ai"));
+  assert.equal((await s.call("POST", "/admin/tenants/lan/alertcode", { form: "" })).location, "/admin");
+  assert.equal(alert().code, null);
+  assert.equal((await s.call("POST", "/admin/tenants/lan/alertcode", { cookie, form: "" })).location, "/admin?msg=alert-code");
+  const code = alert().code;
+  assert.ok((await s.dashboard(cookie)).includes(`<b>${code}</b>`));
+  assert.equal(linkAlert(s.dataDir, code, "chat-1", "<b>Lan</b>", s.clock.t), "lan");
+  const page = await s.dashboard(cookie);
+  assert.ok(page.includes("&lt;b&gt;Lan&lt;/b&gt;") && !page.includes("<b>Lan</b>") && !page.includes(code) && !page.includes("chat-1"));
 });
 
 test("loginSaved: ghim tài khoản vừa lưu; auto → tự khởi động lại đúng bot đó, người vận hành xác nhận → không; lỗi chỉ ghi log", async (t) => {

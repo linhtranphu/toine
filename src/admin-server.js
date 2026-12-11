@@ -4,11 +4,12 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { isTenantName } from "./config.js";
-import { listTenants, addTenant, setClaudeCredential, removeTenant, pinAccount, rotateLoginToken } from "./tenants.js";
+import { listTenants, addTenant, setClaudeCredential, removeTenant, pinAccount, rotateLoginToken, newAlertCode } from "./tenants.js";
 import { credentialKind } from "./claude.js";
 import { isPm2SafeName } from "./pm2.js";
 import { describeError } from "./describe-error.js";
 import { readAccess, saveDefault, saveGroup } from "./access-db.js";
+import { STALE_MS } from "./alerts.js";
 
 const MAX_BODY = 8 * 1024;
 const MAX_ACCESS_BODY = 64 * 1024; // the permission forms carry one field per ticked member
@@ -44,10 +45,11 @@ const MESSAGES = {
   "delete-failed": "Không xóa được bot. Xem log của máy chủ.",
   "link-rotated": "Đã đổi link cố định. Link cũ không còn dùng được.",
   "link-failed": "Không đổi được link cố định.",
+  "alert-code": "Đã tạo mã cảnh báo — xem cột Trạng thái.",
+  "alert-code-failed": "Không tạo được mã cảnh báo.",
   "access-saved": "Đã lưu quyền hỏi.",
   "access-failed": "Không lưu được quyền hỏi.",
 };
-const STALE_MS = 15 * 60 * 1000; // the bot pings every 5 minutes while healthy; same margin as the healthchecks.io check
 const LOGIN_ACTIVE = ["pending", "running", "confirming"];
 const PUBLIC_LOGINS_PER_HOUR = 6;
 const STATE_TEXT = {
@@ -201,7 +203,7 @@ const shell = (body) => `<header><div class="bar"><span class="brand">Toine · Q
 ${body}
 </main>`;
 
-const OK_MSGS = new Set(["added", "claude-saved", "qr-created", "confirmed", "cancelled", "restarted", "started", "deleted", "access-saved"]);
+const OK_MSGS = new Set(["added", "claude-saved", "qr-created", "confirmed", "cancelled", "restarted", "started", "deleted", "access-saved", "alert-code"]);
 const notice = (msg) => (Object.hasOwn(MESSAGES, msg) ? `<p id="msg" class="notice ${OK_MSGS.has(msg) ? "ok" : "err"}" role="status">${esc(MESSAGES[msg])}</p>\n` : "");
 
 const loginPage = (msg) => page("Đăng nhập admin", `<div class="login"><div class="card">
@@ -210,7 +212,7 @@ ${notice(msg)}<form method="post" action="/admin/login" class="stack">
 <label>Mật khẩu <input type="password" name="password" autocomplete="current-password" required autofocus></label>
 <button class="primary">Đăng nhập</button></form></div></div>`);
 
-export function createAdminServer({ dataDir, publicUrl, auth, sessions, checkCredential, restartBot, removeBot, claudeBin = "claude", now = Date.now }) {
+export function createAdminServer({ dataDir, publicUrl, auth, sessions, checkCredential, restartBot, removeBot, alertsEnabled = false, claudeBin = "claude", now = Date.now }) {
   // publicUrl may be a function: with --local the port is known only after listen.
   const base = () => (typeof publicUrl === "function" ? publicUrl() : publicUrl);
   const linkBase = () => base().replace(/\/+$/, "");
@@ -240,6 +242,8 @@ export function createAdminServer({ dataDir, publicUrl, auth, sessions, checkCre
       : !st.ok ? `Sự cố lúc ${time(st.at)}: ${esc(st.text)}`
       : now() - st.at.getTime() > STALE_MS ? `Không phản hồi từ ${time(st.at)}`
       : `Đang chạy (ping ${time(st.at)})`;
+    // name is the recipient's Zalo display name: their own text, always escaped
+    const alert = !alertsEnabled ? "" : `<br><small>Nhận cảnh báo Zalo: ${t.alert.chatId ? `<b>${esc(t.alert.name || "đã đăng ký")}</b>` : "chưa có ai"}${t.alert.code ? `<br>Mã đăng ký <b>${t.alert.code}</b>: người phụ trách nhắn mã này cho bot cảnh báo trên Zalo (dùng một lần, hết hạn sau 24 giờ).` : ""}</small>`;
     const expired = (s?.state === "declined" || s?.state === "error") && !s.token && !s.displayName; // never opened
     let login = s ? esc(expired ? "Link hết hạn" : STATE_TEXT[s.state] ?? "") : "";
     if (s?.token) {
@@ -258,9 +262,10 @@ export function createAdminServer({ dataDir, publicUrl, auth, sessions, checkCre
     }
     const restart = t.hasSession && isPm2SafeName(t.name) ? `
 <form method="post" action="${action("restart")}"><button>Khởi động lại bot</button></form>` : "";
-    return `<tr><td>${n}</td><td>${status}</td><td>${t.hasSession ? `<span class="badge ok">có</span><br><small>${time(t.sessionSavedAt)}</small>` : `<span class="badge">chưa</span>`}</td><td>${claude}</td><td>${login || `<span class="muted">—</span>`}</td><td><div class="actions">
+    return `<tr><td>${n}</td><td>${status}${alert}</td><td>${t.hasSession ? `<span class="badge ok">có</span><br><small>${time(t.sessionSavedAt)}</small>` : `<span class="badge">chưa</span>`}</td><td>${claude}</td><td>${login || `<span class="muted">—</span>`}</td><td><div class="actions">
 <form method="post" action="${action("claude")}" class="row"><input type="password" name="credential" autocomplete="new-password" placeholder="sk-ant-oat… hoặc sk-ant-api…" aria-label="Token hoặc API key Claude" required> <button>${c ? "Đổi Claude" : "Lưu Claude"}</button></form>
 <div class="row"><form method="post" action="${action("qr")}"><button>Tạo link QR</button></form>${restart}
+${alertsEnabled ? `<form method="post" action="${action("alertcode")}"><button>Tạo mã cảnh báo</button></form>` : ""}
 <a href="${action("access")}">Quyền hỏi</a></div>
 <form method="post" action="${action("delete")}" class="row"><input type="text" name="confirm" placeholder="gõ tên bot để xóa" aria-label="Gõ tên bot để xóa" required autocomplete="off"> <button class="danger">Xóa bot</button></form></div></td></tr>`;
   };
@@ -319,7 +324,7 @@ ${groups}`));
   };
 
   async function post(req, res, p) {
-    const t = /^\/admin\/tenants\/([^/]+)\/(claude|qr|confirm|restart|delete|newlink|access\/default|access\/group)$/.exec(p);
+    const t = /^\/admin\/tenants\/([^/]+)\/(claude|qr|confirm|restart|delete|newlink|alertcode|access\/default|access\/group)$/.exec(p);
     if (!t && !["/admin/login", "/admin/logout", "/admin/tenants"].includes(p)) return send(res, 404);
     const sid = sidOf(req);
     if (p !== "/admin/login" && !auth.check(sid)) return redirect(res);
@@ -408,6 +413,13 @@ ${groups}`));
         return redirect(res, "link-failed");
       }
       return redirect(res, "link-rotated");
+    }
+    if (t[2] === "alertcode") {
+      try { newAlertCode(dataDir, name, now()); } catch (e) {
+        console.error(describeError(e));
+        return redirect(res, "alert-code-failed");
+      }
+      return redirect(res, "alert-code");
     }
     if (t[2] === "delete") {
       if (field("confirm") !== name) return redirect(res, "delete-mismatch");

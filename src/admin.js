@@ -68,10 +68,11 @@ const startLogin = ({ tenant, page, confirm }) => {
   });
 };
 
-const { server, sessions } = buildAdmin({ dataDir, settings, deps: { startLogin } });
+const { server, sessions, alerts } = buildAdmin({ dataDir, settings, deps: { startLogin } });
 await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
 const { port } = server.address();
 if (args.local) settings.publicUrl = `http://127.0.0.1:${port}`;
+alerts?.start(); // after publicUrl is known: alerts carry the bot's login link
 
 let tunnel = null;
 let announce = null;
@@ -79,6 +80,7 @@ function shutdown(code) {
   clearTimeout(announce);
   tunnel?.stop();
   sessions.stop();
+  alerts?.stop();
   server.closeAllConnections();
   server.close();
   process.exit(code);

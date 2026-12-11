@@ -65,7 +65,7 @@ test("listTenants: claude none / pro / api / cả hai / ngày hỏng", () => {
   assert.equal(t.bad.claude.savedAt, null);
   const json = JSON.stringify(listTenants(dir));
   for (const secret of ["tok-PRO12345", "key-API98765", "https://hc.example"]) assert.ok(!json.includes(secret));
-  assert.deepEqual(Object.keys(t.none).sort(), ["claude", "hasSession", "loginToken", "name", "sessionSavedAt", "status", "zaloUid"]);
+  assert.deepEqual(Object.keys(t.none).sort(), ["alert", "claude", "hasSession", "loginToken", "name", "sessionSavedAt", "status", "zaloUid"]);
 });
 
 test("addTenant: tạo thư mục 0o700, loadConfig đọc được", () => {

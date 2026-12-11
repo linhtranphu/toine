@@ -7,6 +7,9 @@ import { readEnvFile, updateEnvFile } from "./env-file.js";
 
 const UID_RE = /^\d{1,32}$/;
 const TOKEN_RE = /^[0-9a-f]{32}$/;
+const CHAT_RE = /^[\w.\-]{1,128}$/;
+const CODE_RE = /^\d{8}$/;
+const CODE_TTL_MS = 24 * 60 * 60 * 1000;
 const YEAR_MS = 365 * 24 * 60 * 60 * 1000;
 
 function claudeInfo(env) {
@@ -30,6 +33,20 @@ function readStatus(file) {
     if (Number.isFinite(s?.at) && typeof s.ok === "boolean" && typeof s.text === "string") return { at: new Date(s.at), ok: s.ok, text: s.text };
   } catch { /* never ran, or caught mid-write */ }
   return null;
+}
+
+// Who gets this bot's Zalo alerts (alert.json, kept by the admin process): { chatId, name, code, codeAt, alertedAt }, each null when unset.
+function readAlert(file) {
+  let a = null;
+  try { a = JSON.parse(fs.readFileSync(file, "utf8")); } catch { /* none yet */ }
+  const num = (x) => (Number.isFinite(x) ? x : null);
+  return {
+    chatId: typeof a?.chatId === "string" && CHAT_RE.test(a.chatId) ? a.chatId : null,
+    name: typeof a?.name === "string" ? a.name : null,
+    code: typeof a?.code === "string" && CODE_RE.test(a.code) ? a.code : null,
+    codeAt: num(a?.codeAt),
+    alertedAt: num(a?.alertedAt),
+  };
 }
 
 export function listTenants(dataDir) {
@@ -56,6 +73,7 @@ export function listTenants(dataDir) {
         // the fixed login link works only when both are set (see pinAccount)
         zaloUid: UID_RE.test(env.ZALO_UID ?? "") ? env.ZALO_UID : null,
         loginToken: TOKEN_RE.test(env.LOGIN_TOKEN ?? "") ? env.LOGIN_TOKEN : null,
+        alert: readAlert(path.join(dir, "alert.json")),
       };
     })
     .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
@@ -110,4 +128,33 @@ export function pinAccount(dataDir, name, uid) {
 export function rotateLoginToken(dataDir, name) {
   find(dataDir, name);
   updateEnvFile(path.join(dataDir, name, ".env"), { LOGIN_TOKEN: newToken() });
+}
+
+function patchAlert(dataDir, name, patch) {
+  const file = path.join(dataDir, name, "alert.json");
+  fs.writeFileSync(`${file}.tmp`, JSON.stringify({ ...find(dataDir, name).alert, ...patch }), { mode: 0o600 });
+  fs.renameSync(`${file}.tmp`, file);
+}
+
+// A one-time code the responsible person sends to the alert bot on Zalo; replaces any earlier code.
+export function newAlertCode(dataDir, name, now = Date.now()) {
+  const code = String(crypto.randomInt(10 ** 8)).padStart(8, "0");
+  patchAlert(dataDir, name, { code, codeAt: now });
+  return code;
+}
+
+// Makes chatId the alert recipient of the bot holding this code (used once, valid 24 hours). Returns the bot's name, or null.
+export function linkAlert(dataDir, code, chatId, displayName, now = Date.now()) {
+  if (typeof code !== "string" || !CODE_RE.test(code) || typeof chatId !== "string" || !CHAT_RE.test(chatId)) return null;
+  const given = Buffer.from(code);
+  const t = listTenants(dataDir).find((x) => x.alert.code && now - x.alert.codeAt < CODE_TTL_MS && crypto.timingSafeEqual(Buffer.from(x.alert.code), given));
+  if (!t) return null;
+  const name = String(displayName ?? "").replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 64);
+  patchAlert(dataDir, t.name, { chatId, name, code: null, codeAt: null, alertedAt: null });
+  return t.name;
+}
+
+// at: when the "down" alert went out, or null once the bot is back.
+export function markAlerted(dataDir, name, at) {
+  patchAlert(dataDir, name, { alertedAt: at });
 }

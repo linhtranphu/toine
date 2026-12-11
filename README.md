@@ -114,11 +114,34 @@ Lệnh in `Trang admin: <PUBLIC_URL>/admin`. Nếu `cloudflared` thoát hoặc c
 - Trang hiện tên group và tên thành viên đã nhắn tin, nhưng không bao giờ hiện nội dung tin nhắn.
 - Link cố định để đối tác tự đăng nhập lại: lần đầu bạn bấm "Lưu phiên" cho một bot, trang ghi nhớ mã tài khoản Zalo đó (`ZALO_UID` trong `.env` của bot) và cột "Đăng nhập QR" hiện một link cố định `<PUBLIC_URL>/l/<mã>`. Gửi link này cho đối tác một lần. Khi bot bị đăng xuất, họ mở link và quét QR: nếu đúng tài khoản đã ghi nhớ thì phiên được lưu và bot tự khởi động lại, không cần bạn; tài khoản khác bị từ chối. Bot đã có phiên từ trước bản này chưa có link: làm một lần "Tạo link QR" → "Lưu phiên" để có. Đổi sang tài khoản Zalo khác cũng làm như vậy (lần bạn tự xác nhận luôn ghi nhớ lại tài khoản mới). Link không hết hạn; nút "Đổi link" vô hiệu link cũ ngay. Ai có link cũng mở được trang QR nhưng không đăng nhập được tài khoản khác; mỗi bot nhận tối đa 6 lần mở đăng nhập mới mỗi giờ qua link này.
 - Cột "Trạng thái": lần ping gần nhất của bot (bot ghi vào `status.json` trong thư mục của nó mỗi lần ping healthchecks.io). "Đang chạy" = có ping tốt trong 15 phút qua, tức bot đang kết nối và đối soát thành công; "Không phản hồi từ …" = quá 15 phút không có ping tốt (tiến trình dừng, mất kết nối, hoặc đối soát lỗi); "Sự cố lúc …" = thông báo lỗi gần nhất, giống bảng *Thông báo* bên dưới (ví dụ `cần login lại: …` là bot đã bị đăng xuất). Sau khi khởi động lại, cột còn hiện trạng thái cũ cho tới ping đầu tiên (khoảng 5–10 phút). Cột không tự làm mới: tải lại trang để xem.
+- Cảnh báo qua Zalo cho người phụ trách của từng đối tác: xem mục *Cảnh báo qua Zalo* bên dưới.
 - Đổi token/key Claude: dán giá trị mới vào ô ở cột Thao tác rồi bấm "Đổi Claude"; giá trị cũ bị thay thế sau khi giá trị mới qua kiểm tra.
 - Xóa bot: gõ đúng tên bot vào ô cạnh nút "Xóa bot" rồi bấm. Trang chạy `pm2 delete <tên>` và `pm2 save`, rồi đổi tên thư mục của bot thành `$DATA_DIR/.deleted-<tên>-<mốc thời gian>`. Dữ liệu (tin nhắn, phiên Zalo, token) **vẫn còn trên đĩa** trong thư mục đó: khôi phục bằng cách đổi tên lại, xóa hẳn thì tự `rm -rf`. Không xóa được khi bot đang có một lần đăng nhập QR chưa xong.
 - Không làm được: đọc tin nhắn, xem lại token/key đã lưu, hay chạy lệnh nào khác.
 - Nếu mật khẩu admin lộ, kẻ tấn công có thể dừng và gỡ mọi bot khỏi trang (dữ liệu vẫn còn trong `.deleted-…`). Họ cũng có thể gắn tài khoản Zalo khác vào một bot rồi tự bấm khởi động lại để bot dùng tài khoản đó. Họ cũng xem được ai ở group nào và tự cấp quyền hỏi cho một thành viên; họ chỉ đọc được câu trả lời nếu bản thân đang ở trong group đó.
 - Sai mật khẩu 5 lần thì đăng nhập admin bị khóa 15 phút (log ghi một dòng). Ai biết địa chỉ trang cũng có thể cố tình gây khóa; `pm2 restart admin` gỡ khóa ngay. Cách chặn tận gốc là đặt Cloudflare Access trước `/admin`.
+
+### Cảnh báo qua Zalo
+
+Tiến trình admin tự nhắn Zalo cho người phụ trách của từng bot khi bot đó gặp sự cố, qua một bot riêng trên [Zalo Bot Platform](https://bot.zaloplatforms.com/) (chính thức, gói Basic miễn phí: 50 người dùng, 3.000 tin/tháng). healthchecks.io vẫn chạy song song như cũ.
+
+Thiết lập một lần:
+
+1. Trong Zalo, tìm OA "Zalo Bot Manager", chọn "Tạo bot" (tên phải bắt đầu bằng "Bot", ví dụ "Bot Canh Bao"). Zalo gửi token của bot qua tin nhắn.
+2. Ghi `ZALO_BOT_TOKEN=<token>` vào `${DATA_DIR:-tenants}/admin.env` rồi `pm2 restart admin`. Token là bí mật: ai có nó đều nhắn được dưới tên bot. Không đặt webhook cho bot này (trang dùng `getUpdates`, hai cách loại trừ nhau).
+
+Đăng ký người phụ trách cho một bot:
+
+1. Ở trang admin bấm "Tạo mã cảnh báo" trên dòng của bot; cột "Trạng thái" hiện một mã 8 chữ số (dùng một lần, hết hạn sau 24 giờ).
+2. Người phụ trách mở bot cảnh báo trên Zalo (gửi cho họ link hoặc QR của bot lấy từ Zalo Bot Manager) và nhắn đúng mã đó. Bot trả lời "Đã đăng ký" và cột "Trạng thái" hiện tên Zalo của họ. Mỗi bot một người nhận; đổi người thì tạo mã mới cho người mới nhắn. Một người có thể phụ trách nhiều bot.
+
+Khi nào có tin:
+
+- Bot bị đăng xuất khỏi Zalo (`cần login lại`): báo trong vòng 1 phút, kèm link cố định của bot (nếu đã có) để họ quét QR đăng nhập lại ngay; đăng nhập xong bot tự khởi động lại.
+- Bot không ping quá 15 phút, hoặc báo lỗi mà 10 phút sau chưa tự hồi phục: báo "không hoạt động", đề nghị liên hệ quản trị viên.
+- Bot vẫn hỏng sau 24 giờ: nhắc lại mỗi ngày một lần. Bot ping tốt trở lại: báo "đã hoạt động lại".
+
+Giới hạn: việc theo dõi nằm trong tiến trình admin, nên admin dừng (hoặc cả máy tắt) thì không có tin Zalo nào — trường hợp đó chỉ healthchecks.io báo. Người nhận và trạng thái đã báo lưu ở `alert.json` trong thư mục của bot. Tài liệu Zalo không nói rõ bot có gửi được cho người đã lâu không nhắn gì cho nó hay không: sau khi thiết lập hãy thử thật một lần (đăng ký, hôm sau `pm2 stop <tên>` hơn 15 phút, xem tin có tới không). Gửi thất bại thì log của admin có dòng `[alerts] sendMessage thất bại: mã …` (422 = bot không được phép gửi cho người đó, 429 = hết hạn mức tháng).
 
 ### Lấy token Pro
 
