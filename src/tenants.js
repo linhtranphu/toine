@@ -35,7 +35,7 @@ function readStatus(file) {
   return null;
 }
 
-// Who gets this bot's Zalo alerts (alert.json, kept by the admin process): { chatId, name, code, codeAt, alertedAt }, each null when unset.
+// Who gets this bot's Zalo alerts (alert.json, kept by the admin process): { chatId, name, code, codeAt, alertedAt }, each null when unset, and off (true: the operator paused this bot's alerts).
 function readAlert(file) {
   let a = null;
   try { a = JSON.parse(fs.readFileSync(file, "utf8")); } catch { /* none yet */ }
@@ -46,6 +46,7 @@ function readAlert(file) {
     code: typeof a?.code === "string" && CODE_RE.test(a.code) ? a.code : null,
     codeAt: num(a?.codeAt),
     alertedAt: num(a?.alertedAt),
+    off: a?.off === true,
   };
 }
 
@@ -150,6 +151,11 @@ export function linkAlert(dataDir, code, chatId, displayName, now = Date.now()) 
   const name = String(displayName ?? "").replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 64);
   patchAlert(dataDir, t.name, { chatId, name, code: null, codeAt: null, alertedAt: null });
   return t.name;
+}
+
+// Pauses or resumes this bot's alerts. alertedAt is cleared so a bot still down when alerts resume is reported afresh.
+export function setAlertOff(dataDir, name, off) {
+  patchAlert(dataDir, name, { off: off === true, alertedAt: null });
 }
 
 // at: when the "down" alert went out, or null once the bot is back.

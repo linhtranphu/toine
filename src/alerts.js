@@ -32,7 +32,7 @@ export function createAlerts({ dataDir, bot, publicUrl, now = Date.now }) {
   async function check() {
     for (const t of listTenants(dataDir)) {
       const { chatId, alertedAt } = t.alert;
-      if (!chatId) continue;
+      if (!chatId || t.alert.off) continue;
       const since = downSince(t.status, now());
       if (since && (alertedAt === null || now() - alertedAt > REMIND_MS)) {
         if (await bot.send(chatId, downText(t, since))) markAlerted(dataDir, t.name, now());

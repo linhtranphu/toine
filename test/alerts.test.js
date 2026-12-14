@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { createAlerts, downSince } from "../src/alerts.js";
 import { createZaloBot } from "../src/zalo-bot.js";
-import { addTenant, pinAccount, listTenants, newAlertCode, linkAlert } from "../src/tenants.js";
+import { addTenant, pinAccount, listTenants, newAlertCode, linkAlert, setAlertOff } from "../src/tenants.js";
 
 const MIN = 60_000;
 const T0 = 1_800_000_000_000;
@@ -51,7 +51,7 @@ test("mã đăng ký: tin riêng đúng mã → thành người nhận, mã dùn
 
   const fresh = newAlertCode(dataDir, "shop", clock.t);
   await alerts.onUpdate(text(` ${fresh} `));
-  assert.deepEqual(alert(), { chatId: "chat-1", name: "Lan Trần", code: null, codeAt: null, alertedAt: null });
+  assert.deepEqual(alert(), { chatId: "chat-1", name: "Lan Trần", code: null, codeAt: null, alertedAt: null, off: false });
   assert.match(sent.at(-1).text, /Đã đăng ký.*"shop"/);
   assert.equal(linkAlert(dataDir, fresh, "chat-2", "x", clock.t), null, "mã đã dùng");
   const again = { ...text("abc"), message: { ...text("abc").message, message_id: "m1" } };
@@ -137,4 +137,24 @@ test("zalo-bot: gọi đúng API; 408 → không có sự kiện; lỗi không b
 
   assert.equal(logs.length, 2);
   for (const l of logs) assert.ok(!l.includes(TOKEN), "token leaked");
+});
+
+test("tắt cảnh báo của một bot: không gửi gì khi bot hỏng hay hồi phục; bật lại mà bot vẫn hỏng → báo ngay", async () => {
+  const { dataDir, clock, sent, alerts, status, alert } = setup();
+  linkAlert(dataDir, newAlertCode(dataDir, "shop", T0), "chat-1", "Lan", T0);
+  status(false, "cần login lại: phiên bị từ chối", T0);
+  await alerts.check();
+  assert.equal(sent.length, 1);
+  setAlertOff(dataDir, "shop", true);
+  assert.deepEqual([alert().off, alert().alertedAt, alert().chatId], [true, null, "chat-1"]);
+  clock.t = T0 + 25 * 60 * MIN;
+  await alerts.check();
+  status(true, "", clock.t);
+  await alerts.check();
+  assert.equal(sent.length, 1, "đang tắt → không nhắc lại, không báo hồi phục");
+  status(false, "cần login lại: phiên bị từ chối", clock.t);
+  setAlertOff(dataDir, "shop", false);
+  await alerts.check();
+  assert.equal(sent.length, 2);
+  assert.equal(alert().off, false);
 });

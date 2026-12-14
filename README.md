@@ -134,6 +134,7 @@ Thiết lập một lần:
 
 1. Ở trang admin bấm "Tạo mã cảnh báo" trên dòng của bot; cột "Trạng thái" hiện một mã 8 chữ số (dùng một lần, hết hạn sau 24 giờ).
 2. Người phụ trách mở bot cảnh báo trên Zalo (gửi cho họ link hoặc QR của bot lấy từ Zalo Bot Manager) và nhắn đúng mã đó. Bot trả lời "Đã đăng ký" và cột "Trạng thái" hiện tên Zalo của họ. Mỗi bot một người nhận; đổi người thì tạo mã mới cho người mới nhắn. Một người có thể phụ trách nhiều bot.
+3. Tạm ngừng cảnh báo của riêng một bot: bấm "Tắt cảnh báo" trên dòng của bot đó (nút chỉ hiện khi bot đã có người nhận); cột "Trạng thái" ghi "(đang tắt)". Người nhận vẫn được giữ, bấm "Bật cảnh báo" để gửi lại; nếu lúc bật bot đang hỏng thì tin báo đi ngay.
 
 Khi nào có tin:
 

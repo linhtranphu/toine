@@ -4,7 +4,7 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { isTenantName } from "./config.js";
-import { listTenants, addTenant, setClaudeCredential, removeTenant, pinAccount, rotateLoginToken, newAlertCode } from "./tenants.js";
+import { listTenants, addTenant, setClaudeCredential, removeTenant, pinAccount, rotateLoginToken, newAlertCode, setAlertOff } from "./tenants.js";
 import { credentialKind } from "./claude.js";
 import { isPm2SafeName } from "./pm2.js";
 import { describeError } from "./describe-error.js";
@@ -50,6 +50,9 @@ const MESSAGES = {
   "link-failed": "Không đổi được link cố định.",
   "alert-code": "Đã tạo mã cảnh báo — xem cột Trạng thái.",
   "alert-code-failed": "Không tạo được mã cảnh báo.",
+  "alert-off": "Đã tắt cảnh báo Zalo cho bot này.",
+  "alert-on": "Đã bật cảnh báo Zalo cho bot này.",
+  "alert-toggle-failed": "Không đổi được cảnh báo.",
   "zalobot-saved": "Đã lưu token bot Zalo. Cảnh báo đã bật: bấm \"Tạo mã cảnh báo\" ở từng bot để đăng ký người nhận.",
   "zalobot-failed": "Không lưu được token bot Zalo. Token chỉ gồm chữ, số và các dấu : . _ -",
   "instructions-saved": "Đã lưu chỉ dẫn. Bot dùng chỉ dẫn mới từ câu hỏi kế tiếp.",
@@ -212,7 +215,7 @@ const shell = (body) => `<header><div class="bar"><span class="brand">Toine · Q
 ${body}
 </main>`;
 
-const OK_MSGS = new Set(["added", "claude-saved", "qr-created", "confirmed", "cancelled", "restarted", "started", "deleted", "access-saved", "alert-code", "instructions-saved", "zalobot-saved"]);
+const OK_MSGS = new Set(["added", "claude-saved", "qr-created", "confirmed", "cancelled", "restarted", "started", "deleted", "access-saved", "alert-code", "alert-off", "alert-on", "instructions-saved", "zalobot-saved"]);
 const notice = (msg) => (Object.hasOwn(MESSAGES, msg) ? `<p id="msg" class="notice ${OK_MSGS.has(msg) ? "ok" : "err"}" role="status">${esc(MESSAGES[msg])}</p>\n` : "");
 
 const loginPage = (msg) => page("Đăng nhập admin", `<div class="login"><div class="card">
@@ -252,7 +255,7 @@ export function createAdminServer({ dataDir, publicUrl, auth, sessions, checkCre
       : now() - st.at.getTime() > STALE_MS ? `Không phản hồi từ ${time(st.at)}`
       : `Đang chạy (ping ${time(st.at)})`;
     // name is the recipient's Zalo display name: their own text, always escaped
-    const alert = !alertsEnabled() ? "" : `<br><small>Nhận cảnh báo Zalo: ${t.alert.chatId ? `<b>${esc(t.alert.name || "đã đăng ký")}</b>` : "chưa có ai"}${t.alert.code ? `<br>Mã đăng ký <b>${t.alert.code}</b>: người phụ trách nhắn mã này cho bot cảnh báo trên Zalo (dùng một lần, hết hạn sau 24 giờ).` : ""}</small>`;
+    const alert = !alertsEnabled() ? "" : `<br><small>Nhận cảnh báo Zalo: ${t.alert.chatId ? `<b>${esc(t.alert.name || "đã đăng ký")}</b>${t.alert.off ? " (đang tắt)" : ""}` : "chưa có ai"}${t.alert.code ? `<br>Mã đăng ký <b>${t.alert.code}</b>: người phụ trách nhắn mã này cho bot cảnh báo trên Zalo (dùng một lần, hết hạn sau 24 giờ).` : ""}</small>`;
     const expired = (s?.state === "declined" || s?.state === "error") && !s.token && !s.displayName; // never opened
     let login = s ? esc(expired ? "Link hết hạn" : STATE_TEXT[s.state] ?? "") : "";
     if (s?.token) {
@@ -275,6 +278,7 @@ export function createAdminServer({ dataDir, publicUrl, auth, sessions, checkCre
 <form method="post" action="${action("claude")}" class="row"><input type="password" name="credential" autocomplete="new-password" placeholder="sk-ant-oat… hoặc sk-ant-api…" aria-label="Token hoặc API key Claude" required> <button>${c ? "Đổi Claude" : "Lưu Claude"}</button></form>
 <div class="row"><form method="post" action="${action("qr")}"><button>Tạo link QR</button></form>${restart}
 ${alertsEnabled() ? `<form method="post" action="${action("alertcode")}"><button>Tạo mã cảnh báo</button></form>` : ""}
+${alertsEnabled() && t.alert.chatId ? `<form method="post" action="${action("alerttoggle")}"><input type="hidden" name="off" value="${t.alert.off ? "0" : "1"}"><button>${t.alert.off ? "Bật cảnh báo" : "Tắt cảnh báo"}</button></form>` : ""}
 <a href="${action("access")}">Quyền hỏi</a> <a href="${action("instructions")}">Chỉ dẫn${readInstructions(path.join(dataDir, t.name, "instructions.txt")) ? " (riêng)" : ""}</a></div>
 <form method="post" action="${action("delete")}" class="row"><input type="text" name="confirm" placeholder="gõ tên bot để xóa" aria-label="Gõ tên bot để xóa" required autocomplete="off"> <button class="danger">Xóa bot</button></form></div></td></tr>`;
   };
@@ -354,7 +358,7 @@ ${inEffect}`));
   };
 
   async function post(req, res, p) {
-    const t = /^\/admin\/tenants\/([^/]+)\/(claude|qr|confirm|restart|delete|newlink|alertcode|instructions|access\/default|access\/group)$/.exec(p);
+    const t = /^\/admin\/tenants\/([^/]+)\/(claude|qr|confirm|restart|delete|newlink|alertcode|alerttoggle|instructions|access\/default|access\/group)$/.exec(p);
     if (!t && !["/admin/login", "/admin/logout", "/admin/tenants", "/admin/instructions", "/admin/zalobot"].includes(p)) return send(res, 404);
     const sid = sidOf(req);
     if (p !== "/admin/login" && !auth.check(sid)) return redirect(res);
@@ -461,6 +465,14 @@ ${inEffect}`));
         return redirect(res, "link-failed");
       }
       return redirect(res, "link-rotated");
+    }
+    if (t[2] === "alerttoggle") {
+      const off = field("off") === "1"; // the form says which state it asks for, so a stale page or a double click cannot flip it back
+      try { setAlertOff(dataDir, name, off); } catch (e) {
+        console.error(describeError(e));
+        return redirect(res, "alert-toggle-failed");
+      }
+      return redirect(res, off ? "alert-off" : "alert-on");
     }
     if (t[2] === "alertcode") {
       try { newAlertCode(dataDir, name, now()); } catch (e) {

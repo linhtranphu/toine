@@ -1077,3 +1077,21 @@ test("token bot Zalo: lưu qua trang admin, không hiện lại; sai dạng ho�
   assert.equal((await s.call("POST", "/admin/zalobot", { cookie, form: { token: "no" } })).location, "/admin?msg=zalobot-failed");
   assert.equal(logged.length, 1);
 });
+
+test("bật/tắt cảnh báo từng bot: nút chỉ hiện khi đã có người nhận; lưu đúng trạng thái được yêu cầu; chưa đăng nhập → không đổi", async (t) => {
+  const s = await setup(t, { alertsEnabled: true });
+  const cookie = await s.login();
+  addTenant(s.dataDir, "lan");
+  const alert = () => listTenants(s.dataDir)[0].alert;
+  assert.ok(!(await s.dashboard(cookie)).includes("alerttoggle"));
+  linkAlert(s.dataDir, (await s.call("POST", "/admin/tenants/lan/alertcode", { cookie, form: "" }), alert().code), "chat-1", "Lan", s.clock.t);
+  assert.ok((await s.dashboard(cookie)).includes(">Tắt cảnh báo<"));
+  assert.equal((await s.call("POST", "/admin/tenants/lan/alerttoggle", { form: { off: "1" } })).location, "/admin");
+  assert.equal(alert().off, false);
+  for (let i = 0; i < 2; i++) assert.equal((await s.call("POST", "/admin/tenants/lan/alerttoggle", { cookie, form: { off: "1" } })).location, "/admin?msg=alert-off");
+  assert.equal(alert().off, true);
+  const page = await s.dashboard(cookie, "?msg=alert-off");
+  assert.ok(page.includes("(đang tắt)") && page.includes(">Bật cảnh báo<") && page.includes("Đã tắt cảnh báo"));
+  assert.equal((await s.call("POST", "/admin/tenants/lan/alerttoggle", { cookie, form: { off: "0" } })).location, "/admin?msg=alert-on");
+  assert.deepEqual([alert().off, alert().chatId], [false, "chat-1"]);
+});
