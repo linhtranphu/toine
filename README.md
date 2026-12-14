@@ -6,7 +6,6 @@ Bot lưu trữ tin nhắn group Zalo, mỗi đối tác (tenant) một tiến tr
 
 - Node.js 24, `npm install`.
 - pm2 (`npm install -g pm2`) để chạy lâu dài.
-- Mỗi đối tác một check trên [healthchecks.io](https://healthchecks.io): **Period 5 phút, Grace 10 phút**. Kênh báo (email, Slack…) cấu hình ở mục *Integrations* của project trên healthchecks.io; bot chỉ gửi ping, không tự gửi email.
 - Đồng hồ máy chạy bot đồng bộ NTP. Lệch quá 2 phút sẽ làm bot báo "điếc" sai hoặc bỏ sót khoảng tin rất mới.
 
 ## Thư mục dữ liệu
@@ -21,10 +20,10 @@ export DATA_DIR=/duong/dan/tuyet/doi/bot-zalo-data   # bỏ qua dòng này để
 
 ```sh
 mkdir -p "${DATA_DIR:-tenants}/<tên>"
-cp tenant.env.example "${DATA_DIR:-tenants}/<tên>/.env"
+touch "${DATA_DIR:-tenants}/<tên>/.env"
 ```
 
-Điền `HEALTHCHECK_URL` (URL ping của check, dạng `https://hc-ping.com/...`) vào `${DATA_DIR:-tenants}/<tên>/.env`. URL này là bí mật: ai có nó đều gửi được tin báo giả.
+File `.env` bắt đầu rỗng; token/key Claude của bot được ghi vào đó sau (qua trang admin). Thêm bot ở trang admin thì không cần làm bước này.
 
 `<tên>` chỉ gồm chữ, số, `-`, `_`.
 
@@ -53,7 +52,7 @@ pm2 save
 pm2 startup   # chỉ cần một lần mỗi máy: in ra một lệnh, chạy lệnh đó để bot tự chạy lại sau khi khởi động máy
 ```
 
-**Sau lần chạy đầu tiên, kiểm tra check trên healthchecks.io chuyển sang "up" trong khoảng 10 phút** (ping đầu tiên chỉ đến sau lần đối soát đầu thành công). Check mới không báo gì cho tới ping đầu tiên, nên nếu bot chết mà chưa kịp gửi ping nào (sai `HEALTHCHECK_URL`, thiếu cấu hình) thì sẽ không có cảnh báo. Không thấy "up" thì xem `pm2 logs <tên>`.
+**Sau lần chạy đầu tiên, kiểm tra cột "Trạng thái" trên trang admin chuyển sang "Đang chạy" trong khoảng 10 phút** (nhịp sống đầu tiên chỉ có sau lần đối soát đầu thành công). Không thấy thì xem `pm2 logs <tên>`.
 
 Xem log: `pm2 logs <tên>`. Dừng: `pm2 stop <tên>`.
 
@@ -113,7 +112,7 @@ Lệnh in `Trang admin: <PUBLIC_URL>/admin`. Nếu `cloudflared` thoát hoặc c
 - Quyền hỏi: liên kết "Quyền hỏi" ở mỗi dòng bot mở trang chọn ai được hỏi bot (xem *Hỏi bot trong group*). Tick người ở mục "Người hỏi mặc định" để họ hỏi được ở mọi group có bot (kể cả group bot vào sau); tick người trong từng group để họ chỉ hỏi được ở group đó. Mỗi khung có nút "Lưu" riêng; bỏ tick rồi lưu là thu hồi quyền. Có hiệu lực ngay, không cần khởi động lại bot. Một người chỉ hiện trong trang sau khi đã nhắn ít nhất một tin trong một group có bot; bot chưa chạy lần nào thì trang chưa có dữ liệu. Chính tài khoản bot cũng có thể hiện trong danh sách; tick nó không có tác dụng gì (tin của bot không bao giờ là câu hỏi). Trang admin và các bot phải chạy dưới cùng một người dùng hệ điều hành: khi đọc, trang admin tạo `messages.sqlite-wal`/`-shm` nếu chúng chưa có.
 - Trang hiện tên group và tên thành viên đã nhắn tin, nhưng không bao giờ hiện nội dung tin nhắn.
 - Link cố định để đối tác tự đăng nhập lại: lần đầu bạn bấm "Lưu phiên" cho một bot, trang ghi nhớ mã tài khoản Zalo đó (`ZALO_UID` trong `.env` của bot) và cột "Đăng nhập QR" hiện một link cố định `<PUBLIC_URL>/l/<mã>`. Gửi link này cho đối tác một lần. Khi bot bị đăng xuất, họ mở link và quét QR: nếu đúng tài khoản đã ghi nhớ thì phiên được lưu và bot tự khởi động lại, không cần bạn; tài khoản khác bị từ chối. Bot đã có phiên từ trước bản này chưa có link: làm một lần "Tạo link QR" → "Lưu phiên" để có. Đổi sang tài khoản Zalo khác cũng làm như vậy (lần bạn tự xác nhận luôn ghi nhớ lại tài khoản mới). Link không hết hạn; nút "Đổi link" vô hiệu link cũ ngay. Ai có link cũng mở được trang QR nhưng không đăng nhập được tài khoản khác; mỗi bot nhận tối đa 6 lần mở đăng nhập mới mỗi giờ qua link này.
-- Cột "Trạng thái": lần ping gần nhất của bot (bot ghi vào `status.json` trong thư mục của nó mỗi lần ping healthchecks.io). "Đang chạy" = có ping tốt trong 15 phút qua, tức bot đang kết nối và đối soát thành công; "Không phản hồi từ …" = quá 15 phút không có ping tốt (tiến trình dừng, mất kết nối, hoặc đối soát lỗi); "Sự cố lúc …" = thông báo lỗi gần nhất, giống bảng *Thông báo* bên dưới (ví dụ `cần login lại: …` là bot đã bị đăng xuất). Sau khi khởi động lại, cột còn hiện trạng thái cũ cho tới ping đầu tiên (khoảng 5–10 phút). Cột không tự làm mới: tải lại trang để xem.
+- Cột "Trạng thái": nhịp sống gần nhất của bot (bot ghi vào `status.json` trong thư mục của nó 5 phút một lần khi khỏe, và mỗi khi có sự cố). "Đang chạy" = có nhịp sống tốt trong 15 phút qua, tức bot đang kết nối và đối soát thành công; "Không phản hồi từ …" = quá 15 phút không có nhịp sống tốt (tiến trình dừng, mất kết nối, hoặc đối soát lỗi); "Sự cố lúc …" = thông báo lỗi gần nhất, giống bảng *Thông báo* bên dưới (ví dụ `cần login lại: …` là bot đã bị đăng xuất). Sau khi khởi động lại, cột còn hiện trạng thái cũ cho tới nhịp sống đầu tiên (khoảng 5–10 phút). Cột không tự làm mới: tải lại trang để xem.
 - Cảnh báo qua Zalo cho người phụ trách của từng đối tác: xem mục *Cảnh báo qua Zalo* bên dưới.
 - Đổi token/key Claude: dán giá trị mới vào ô ở cột Thao tác rồi bấm "Đổi Claude"; giá trị cũ bị thay thế sau khi giá trị mới qua kiểm tra.
 - Xóa bot: gõ đúng tên bot vào ô cạnh nút "Xóa bot" rồi bấm. Trang chạy `pm2 delete <tên>` và `pm2 save`, rồi đổi tên thư mục của bot thành `$DATA_DIR/.deleted-<tên>-<mốc thời gian>`. Dữ liệu (tin nhắn, phiên Zalo, token) **vẫn còn trên đĩa** trong thư mục đó: khôi phục bằng cách đổi tên lại, xóa hẳn thì tự `rm -rf`. Không xóa được khi bot đang có một lần đăng nhập QR chưa xong.
@@ -124,12 +123,12 @@ Lệnh in `Trang admin: <PUBLIC_URL>/admin`. Nếu `cloudflared` thoát hoặc c
 
 ### Cảnh báo qua Zalo
 
-Tiến trình admin tự nhắn Zalo cho người phụ trách của từng bot khi bot đó gặp sự cố, qua một bot riêng trên [Zalo Bot Platform](https://bot.zaloplatforms.com/) (chính thức, gói Basic miễn phí: 50 người dùng, 3.000 tin/tháng). healthchecks.io vẫn chạy song song như cũ.
+Tiến trình admin tự nhắn Zalo cho người phụ trách của từng bot khi bot đó gặp sự cố, qua một bot riêng trên [Zalo Bot Platform](https://bot.zaloplatforms.com/) (chính thức, gói Basic miễn phí: 50 người dùng, 3.000 tin/tháng). Đây là kênh cảnh báo duy nhất: bot không còn gửi gì ra dịch vụ theo dõi bên ngoài.
 
 Thiết lập một lần:
 
 1. Trong Zalo, tìm OA "Zalo Bot Manager", chọn "Tạo bot" (tên phải bắt đầu bằng "Bot", ví dụ "Bot Canh Bao"). Zalo gửi token của bot qua tin nhắn.
-2. Ghi `ZALO_BOT_TOKEN=<token>` vào `${DATA_DIR:-tenants}/admin.env` rồi `pm2 restart admin`. Token là bí mật: ai có nó đều nhắn được dưới tên bot. Không đặt webhook cho bot này (trang dùng `getUpdates`, hai cách loại trừ nhau).
+2. Ở cuối trang admin, mục "Cảnh báo qua Zalo", dán token rồi bấm "Lưu token". Có hiệu lực ngay, không cần khởi động lại; trang không kiểm tra token với Zalo và không bao giờ hiện lại token (lưu ở `ZALO_BOT_TOKEN` trong `${DATA_DIR:-tenants}/admin.env`). Đổi token: dán token mới. Token là bí mật: ai có nó đều nhắn được dưới tên bot. Không đặt webhook cho bot này (trang dùng `getUpdates`, hai cách loại trừ nhau).
 
 Đăng ký người phụ trách cho một bot:
 
@@ -139,10 +138,10 @@ Thiết lập một lần:
 Khi nào có tin:
 
 - Bot bị đăng xuất khỏi Zalo (`cần login lại`): báo trong vòng 1 phút, kèm link cố định của bot (nếu đã có) để họ quét QR đăng nhập lại ngay; đăng nhập xong bot tự khởi động lại.
-- Bot không ping quá 15 phút, hoặc báo lỗi mà 10 phút sau chưa tự hồi phục: báo "không hoạt động", đề nghị liên hệ quản trị viên.
-- Bot vẫn hỏng sau 24 giờ: nhắc lại mỗi ngày một lần. Bot ping tốt trở lại: báo "đã hoạt động lại".
+- Bot không ghi nhịp sống quá 15 phút, hoặc báo lỗi mà 10 phút sau chưa tự hồi phục: báo "không hoạt động", đề nghị liên hệ quản trị viên.
+- Bot vẫn hỏng sau 24 giờ: nhắc lại mỗi ngày một lần. Bot có nhịp sống tốt trở lại: báo "đã hoạt động lại".
 
-Giới hạn: việc theo dõi nằm trong tiến trình admin, nên admin dừng (hoặc cả máy tắt) thì không có tin Zalo nào — trường hợp đó chỉ healthchecks.io báo. Người nhận và trạng thái đã báo lưu ở `alert.json` trong thư mục của bot. Tài liệu Zalo không nói rõ bot có gửi được cho người đã lâu không nhắn gì cho nó hay không: sau khi thiết lập hãy thử thật một lần (đăng ký, hôm sau `pm2 stop <tên>` hơn 15 phút, xem tin có tới không). Gửi thất bại thì log của admin có dòng `[alerts] sendMessage thất bại: mã …` (422 = bot không được phép gửi cho người đó, 429 = hết hạn mức tháng).
+Giới hạn: việc theo dõi nằm trong tiến trình admin, nên admin dừng (hoặc cả máy tắt) thì không có tin Zalo nào, và không có gì khác báo thay: máy tắt, mất mạng hay admin chết đều im lặng. Muốn bắt được trường hợp đó phải có một dịch vụ theo dõi từ bên ngoài. Người nhận và trạng thái đã báo lưu ở `alert.json` trong thư mục của bot. Tài liệu Zalo không nói rõ bot có gửi được cho người đã lâu không nhắn gì cho nó hay không: sau khi thiết lập hãy thử thật một lần (đăng ký, hôm sau `pm2 stop <tên>` hơn 15 phút, xem tin có tới không). Gửi thất bại thì log của admin có dòng `[alerts] sendMessage thất bại: mã …` (422 = bot không được phép gửi cho người đó, 429 = hết hạn mức tháng).
 
 ### Lấy token Pro
 
@@ -177,11 +176,11 @@ Mặc định trang gọi `claude`. Bot cũng đọc `CLAUDE_BIN` từ `${DATA_D
 
 ## Tin báo
 
-Bot ping healthchecks.io mỗi 5 phút khi đang kết nối và lần đối soát gần nhất thành công. Tin lỗi gửi qua ping `/fail` (check chuyển sang *down*); nội dung tin xem ở mục *Events* của check. Mọi tin có dạng `[<tên>] <nội dung>`.
+Bot ghi nhịp sống vào `status.json` mỗi 5 phút khi đang kết nối và lần đối soát gần nhất thành công; tin lỗi cũng ghi vào đó và vào `pm2 logs <tên>`. Trang admin đọc file này cho cột "Trạng thái" và cho cảnh báo qua Zalo. Mọi tin trong log có dạng `[<tên>] <nội dung>`.
 
 | Tin báo | Ý nghĩa | Việc phải làm |
 |---------|---------|---------------|
-| *(healthchecks.io báo check down, không có tin của bot)* | Bot không ping quá 15 phút: tiến trình chết, máy tắt, mất mạng, hoặc chưa đối soát thành công | `pm2 status`, `pm2 logs <tên>` |
+| *(trang admin hiện "Không phản hồi từ …", không có tin của bot)* | Bot không ghi nhịp sống quá 15 phút: tiến trình chết, máy tắt, mất mạng, hoặc chưa đối soát thành công | `pm2 status`, `pm2 logs <tên>` |
 | `cần login lại: chưa có phiên` | Chưa có `credentials.json` (thoát 2) | Làm phần *Đăng nhập*, rồi `pm2 restart <tên>` |
 | `cần login lại: file phiên hỏng` | `credentials.json` không đọc được (thoát 2) | Như trên |
 | `cần login lại: phiên bị từ chối (...)` | Zalo không nhận phiên đã lưu (thoát 2). Có thể là lỗi mạng tạm thời lúc đăng nhập | Thử `pm2 restart <tên>` một lần; vẫn báo thì đăng nhập lại |
@@ -190,7 +189,7 @@ Bot ping healthchecks.io mỗi 5 phút khi đang kết nối và lần đối so
 | `không kết nối được Zalo: đăng nhập treo` | Đăng nhập không xong sau 2 phút (thoát 1) | pm2 tự chạy lại; lặp lại thì kiểm tra mạng |
 | `mất kết nối quá 2 phút (mã ...)` | Kết nối realtime rớt chưa nối lại được | Thường tự hết; tin bị lỡ sẽ được bù khi nối lại |
 | `mất kết nối quá 2 phút (chưa kết nối lần nào)` | Đã đăng nhập nhưng kết nối realtime chưa mở được sau 2 phút | Xem `pm2 logs`; thường tự hết |
-| `đã kết nối lại` | Nối lại sau tin báo trên, khi đối soát gần nhất ổn (ping thành công) | Không cần làm gì. Nếu đối soát chưa ổn thì không có tin này; check tự "up" lại ở nhịp sống đầu tiên sau khi đối soát thành công |
+| `đã kết nối lại` | Nối lại sau tin báo trên, khi đối soát gần nhất ổn | Không cần làm gì. Nếu đối soát chưa ổn thì không có tin này; trạng thái tự về "Đang chạy" ở nhịp sống đầu tiên sau khi đối soát thành công |
 | `kết nối đóng hẳn (mã ...)` | Hết lượt thử nối lại (thoát 1) | pm2 tự chạy lại |
 | `tài khoản đang được mở ở nơi khác (Zalo Web?)` | Tài khoản bot vừa mở trên Zalo Web/PC khác; Zalo đóng kết nối với mã 3000 (thoát 1) | Đăng xuất phiên kia. Không mở Zalo Web bằng tài khoản bot |
 | `lỗi listener: <tên lỗi>` | Không giải mã được một gói tin realtime (chỉ ghi tên lỗi; phần còn lại của gói được bù ở lần đối soát sau) | Theo dõi; lặp lại nhiều thì báo người phát triển. Lỗi websocket khi nối lại chỉ ghi `lỗi websocket` vào log, không báo |
@@ -198,7 +197,7 @@ Bot ping healthchecks.io mỗi 5 phút khi đang kết nối và lần đối so
 | `bot đã bị đưa ra khỏi group <id>` | Tài khoản bot rời / bị xóa / bị chặn khỏi group | Liên hệ đối tác thêm lại bot nếu cần |
 | `kết nối điếc: bù được <n> tin lẽ ra phải nhận trực tiếp` | Kết nối realtime đang mở nhưng không nhận tin (thoát 1, tin đã được bù) | pm2 tự chạy lại; lặp lại thì kiểm tra đồng hồ máy (NTP) |
 | `đối soát treo quá 10 phút` | Lần bù tin không xong sau 10 phút (thoát 1) | pm2 tự chạy lại |
-| `đối soát thất bại 3 lần liên tiếp: ...` | Bù tin lỗi 3 lần liền (mỗi 15 phút); bot vẫn chạy nhưng ngừng ping | Xem `pm2 logs`; có thể phiên đã hỏng → đăng nhập lại |
+| `đối soát thất bại 3 lần liên tiếp: ...` | Bù tin lỗi 3 lần liền (mỗi 15 phút); bot vẫn chạy nhưng ngừng ghi nhịp sống | Xem `pm2 logs`; có thể phiên đã hỏng → đăng nhập lại |
 | `bot đã ngừng quá 7 ngày: <k> group có khoảng tin không lấy lại được` | Bot ngừng quá 7 ngày; tin cũ hơn 7 ngày trong khoảng đó không bù được | Ghi nhận khoảng trống với đối tác |
 | `không lưu được phiên: ...` | Không ghi được cookie mới (file cũ giữ nguyên) | Kiểm tra quyền ghi / dung lượng đĩa |
 | `sao lưu thất bại: ...` | Sao lưu hằng ngày (`${DATA_DIR:-tenants}/<tên>/backups/`, giữ 7 bản) lỗi | Kiểm tra dung lượng đĩa |

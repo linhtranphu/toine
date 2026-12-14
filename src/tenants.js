@@ -79,19 +79,17 @@ export function listTenants(dataDir) {
     .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 }
 
-export function addTenant(dataDir, name, healthcheckUrl) {
+export function addTenant(dataDir, name) {
   // the admin page runs `pm2 restart <name>`: "-x", "all", "admin", "default" or "12" would be a flag or other processes
   if (!isTenantName(name) || !isPm2SafeName(name)) throw new Error("tên không hợp lệ");
-  const badUrl = () => new Error("HEALTHCHECK_URL phải là URL https");
-  if (typeof healthcheckUrl !== "string" || !healthcheckUrl.startsWith("https://")) throw badUrl();
   const dir = path.join(dataDir, name);
   if (fs.existsSync(dir)) throw new Error("đã có đối tác này");
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   try {
-    updateEnvFile(path.join(dir, ".env"), { HEALTHCHECK_URL: healthcheckUrl });
+    fs.writeFileSync(path.join(dir, ".env"), "", { mode: 0o600 }); // the bot's start-up needs the file; the Claude credential goes here later
   } catch (e) {
     fs.rmSync(dir, { recursive: true, force: true });
-    throw e.message.startsWith("giá trị không hợp lệ") ? badUrl() : e;
+    throw e;
   }
 }
 

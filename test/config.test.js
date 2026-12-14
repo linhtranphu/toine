@@ -20,12 +20,12 @@ function makeTenant(name, vars) {
 before(() => { tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cfg-")); });
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
-test("đọc cấu hình hợp lệ: chỉ cần HEALTHCHECK_URL", () => {
+test("đọc cấu hình hợp lệ: file .env rỗng hay còn dòng HEALTHCHECK_URL cũ đều được", () => {
+  loadConfig(makeTenant("rong", {}), tmp);
   makeTenant("acme", FULL);
   const c = loadConfig("acme", tmp);
-  assert.deepEqual(Object.keys(c).sort(), ["adminEnvPath", "backupDir", "claudeConfigDir", "credentialsPath", "dbPath", "defaultInstructionsPath", "dir", "envPath", "healthcheckUrl", "instructionsPath", "name", "qrPath", "statusPath"]);
+  assert.deepEqual(Object.keys(c).sort(), ["adminEnvPath", "backupDir", "claudeConfigDir", "credentialsPath", "dbPath", "defaultInstructionsPath", "dir", "envPath", "instructionsPath", "name", "qrPath", "statusPath"]);
   assert.equal(c.name, "acme");
-  assert.equal(c.healthcheckUrl, "https://hc.example/ping/UUID");
   assert.equal(c.dbPath, path.join(tmp, "acme", "messages.sqlite"));
   assert.equal(c.credentialsPath, path.join(tmp, "acme", "credentials.json"));
   assert.equal(c.qrPath, path.join(tmp, "acme", "qr.png"));
@@ -40,14 +40,3 @@ test("từ chối tên không hợp lệ", () => {
     assert.throws(() => loadConfig(bad, tmp), /tên đối tác/);
 });
 test("thư mục không tồn tại", () => assert.throws(() => loadConfig("nope", tmp), /không tìm thấy/));
-test("thiếu HEALTHCHECK_URL hoặc để trống → nêu đúng tên biến", () => {
-  // neutral names: the error embeds the path, so it must not contain the variable name
-  for (const [i, vars] of [{}, { HEALTHCHECK_URL: "" }, { HEALTHCHECK_URL: " " }].entries())
-    assert.throws(() => loadConfig(makeTenant(`m${i}`, vars), tmp), /thiếu biến bắt buộc HEALTHCHECK_URL\b/);
-});
-test("HEALTHCHECK_URL không phải https → lỗi, thông điệp không chứa giá trị", () => {
-  for (const [i, v] of ["http://x", "abc"].entries()) {
-    const name = makeTenant(`h${i}`, { HEALTHCHECK_URL: v });
-    assert.throws(() => loadConfig(name, tmp), (e) => /HEALTHCHECK_URL phải là URL https/.test(e.message) && !e.message.includes(v));
-  }
-});

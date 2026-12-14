@@ -1,12 +1,12 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { readEnvFile } from "./env-file.js";
+import { readEnvFile, updateEnvFile } from "./env-file.js";
 import { createAuth } from "./admin-auth.js";
 import { createLoginSessions } from "./login-sessions.js";
 import { createAdminServer } from "./admin-server.js";
 import { TUNNEL_NAME_RE } from "./tunnel.js";
 import { checkCredential as realCheck } from "./claude.js";
-import { createZaloBot } from "./zalo-bot.js";
+import { createZaloBot, ZALO_TOKEN_RE } from "./zalo-bot.js";
 import { createAlerts } from "./alerts.js";
 import { restartBot as realRestart, removeBot as realRemove } from "./pm2.js";
 
@@ -43,7 +43,7 @@ export function loadAdminSettings(dataDir, { local }) {
   const claudeBin = get("CLAUDE_BIN") || "claude";
   // optional: token of the Zalo Bot Platform bot that sends alerts; it goes into request URLs
   const zaloBotToken = get("ZALO_BOT_TOKEN") || null;
-  if (zaloBotToken && !/^[A-Za-z0-9:._-]+$/.test(zaloBotToken)) throw new Error(`ZALO_BOT_TOKEN trong ${file} sai dạng`);
+  if (zaloBotToken && !ZALO_TOKEN_RE.test(zaloBotToken)) throw new Error(`ZALO_BOT_TOKEN trong ${file} sai dạng`);
   if (local) return { passwordHash, publicUrl: null, tunnelName: null, claudeBin, zaloBotToken };
   const tunnelName = get("TUNNEL_NAME");
   if (!tunnelName) throw new Error(`thiếu TUNNEL_NAME trong ${file}.\n${TUNNEL_HELP}`);
@@ -68,11 +68,22 @@ export function buildAdmin({ dataDir, settings, deps }) {
     checkCredential: deps.checkCredential ?? realCheck,
     restartBot: deps.restartBot ?? (({ name }) => realRestart({ name, runScript: RUN_SCRIPT })),
     removeBot: deps.removeBot ?? realRemove,
-    alertsEnabled: Boolean(settings.zaloBotToken),
+    alertsEnabled: () => Boolean(settings.zaloBotToken),
+    // A token saved on the page takes effect at once: the old watcher stops and one with the new token takes over.
+    saveZaloBotToken: (token) => {
+      updateEnvFile(adminEnvPath(dataDir), { ZALO_BOT_TOKEN: token });
+      settings.zaloBotToken = token;
+      current?.stop();
+      current = makeAlerts();
+      if (started) current.start();
+    },
     claudeBin: settings.claudeBin,
   });
-  const alerts = settings.zaloBotToken
-    ? createAlerts({ dataDir, bot: createZaloBot({ token: settings.zaloBotToken }), publicUrl: () => settings.publicUrl })
-    : null;
+  const makeAlerts = () => (settings.zaloBotToken
+    ? (deps.createAlerts ?? createAlerts)({ dataDir, bot: createZaloBot({ token: settings.zaloBotToken }), publicUrl: () => settings.publicUrl })
+    : null);
+  let current = makeAlerts();
+  let started = false;
+  const alerts = { start() { started = true; current?.start(); }, stop() { started = false; current?.stop(); } };
   return { server, sessions, alerts };
 }

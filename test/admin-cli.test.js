@@ -117,3 +117,27 @@ test("loadAdminSettings: ADMIN_PASSWORD_HASH sai dạng → lỗi chỉ lệnh -
   write(d, { ADMIN_PASSWORD_HASH: good });
   assert.equal(loadAdminSettings(d, { local: true }).passwordHash, good);
 });
+
+test("buildAdmin: token bot Zalo lưu từ trang admin ghi vào admin.env và thay bộ cảnh báo đang chạy ngay", async (t) => {
+  const d = tmp(t);
+  write(d, { ADMIN_PASSWORD_HASH: FULL.ADMIN_PASSWORD_HASH });
+  const settings = loadAdminSettings(d, { local: true });
+  const made = [];
+  const createAlerts = () => { const a = { started: 0, stopped: 0, start() { a.started++; }, stop() { a.stopped++; } }; made.push(a); return a; };
+  const { server, sessions, alerts } = buildAdmin({ dataDir: d, settings, deps: { startLogin: async () => "declined", createAlerts } });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  t.after(async () => { sessions.stop(); server.closeAllConnections(); await new Promise((r) => server.close(r)); });
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  settings.publicUrl = origin;
+  alerts.start(); // no token yet: nothing to start
+  assert.equal(made.length, 0);
+  const post = (p, body, cookie) => fetch(origin + p, { method: "POST", redirect: "manual", headers: { origin, "content-type": "application/x-www-form-urlencoded", ...(cookie ? { cookie } : {}) }, body: new URLSearchParams(body) });
+  const cookie = (await post("/admin/login", { password: PW })).headers.get("set-cookie").split(";")[0];
+  for (const token of ["111:aaa", "222:bbb"]) {
+    assert.match((await post("/admin/zalobot", { token }, cookie)).headers.get("location"), /msg=zalobot-saved/);
+    assert.equal(loadAdminSettings(d, { local: true }).zaloBotToken, token);
+  }
+  assert.deepEqual(made.map((a) => [a.started, a.stopped]), [[1, 1], [1, 0]]);
+  alerts.stop();
+  assert.equal(made[1].stopped, 1);
+});

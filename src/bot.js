@@ -1,5 +1,5 @@
 // Runtime of the `run` command, without zca-js: listener handlers, reconcile scheduling, cookie saving,
-// heartbeat, backups and the exit routine. Never logs a message, an event payload, a cookie or the ping URL.
+// heartbeat, backups and the exit routine. Never logs a message, an event payload or a cookie.
 import { reconcile as realReconcile } from "./reconcile.js";
 import { toRow as realToRow, backupIfDue as realBackupIfDue } from "./store.js";
 import { saveCredentials as realSaveCredentials } from "./session.js";

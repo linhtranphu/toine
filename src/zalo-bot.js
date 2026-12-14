@@ -1,6 +1,8 @@
 // Client for the official Zalo Bot Platform (https://bot.zaloplatforms.com/docs/): used only to send alerts and to learn who to send them to.
 // The token is part of every URL: nothing here logs or throws a URL or a raw fetch error.
 const API = "https://bot-api.zaloplatforms.com/bot";
+// The token goes into request URLs and into admin.env: nothing that could change the path or start a new line.
+export const ZALO_TOKEN_RE = /^[A-Za-z0-9:._-]{1,200}$/;
 
 export function createZaloBot({ token, fetch = globalThis.fetch }) {
   async function call(method, body, timeoutMs) {

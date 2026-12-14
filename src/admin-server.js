@@ -10,6 +10,7 @@ import { isPm2SafeName } from "./pm2.js";
 import { describeError } from "./describe-error.js";
 import { readAccess, saveDefault, saveGroup } from "./access-db.js";
 import { STALE_MS } from "./alerts.js";
+import { ZALO_TOKEN_RE } from "./zalo-bot.js";
 import { readInstructions, writeInstructions, MAX_INSTRUCTIONS } from "./instructions.js";
 import { DEFAULT_INSTRUCTIONS } from "./ask.js";
 
@@ -20,7 +21,7 @@ const MESSAGES = {
   "bad-login": "Sai mật khẩu.",
   locked: "Sai mật khẩu quá nhiều lần. Hãy thử lại sau 15 phút.",
   added: "Đã thêm bot.",
-  "add-failed": "Không thêm được bot. Tên chỉ gồm chữ, số, - và _ (tối đa 64 ký tự), không bắt đầu bằng -, không toàn số, không phải all/admin/default, chưa có bot trùng tên; URL phải bắt đầu bằng https://.",
+  "add-failed": "Không thêm được bot. Tên chỉ gồm chữ, số, - và _ (tối đa 64 ký tự), không bắt đầu bằng -, không toàn số, không phải all/admin/default, chưa có bot trùng tên.",
   "bad-prefix": "Không nhận ra thông tin Claude: token Pro bắt đầu bằng sk-ant-oat, API key bắt đầu bằng sk-ant-api.",
   ...Object.fromEntries(REASONS.map((r, i) => [`check-failed-${i}`, `Kiểm tra thất bại: ${r}`])),
   "check-failed": "Kiểm tra thất bại.",
@@ -49,6 +50,8 @@ const MESSAGES = {
   "link-failed": "Không đổi được link cố định.",
   "alert-code": "Đã tạo mã cảnh báo — xem cột Trạng thái.",
   "alert-code-failed": "Không tạo được mã cảnh báo.",
+  "zalobot-saved": "Đã lưu token bot Zalo. Cảnh báo đã bật: bấm \"Tạo mã cảnh báo\" ở từng bot để đăng ký người nhận.",
+  "zalobot-failed": "Không lưu được token bot Zalo. Token chỉ gồm chữ, số và các dấu : . _ -",
   "instructions-saved": "Đã lưu chỉ dẫn. Bot dùng chỉ dẫn mới từ câu hỏi kế tiếp.",
   "instructions-failed": "Không lưu được chỉ dẫn (tối đa 4000 ký tự).",
   "access-saved": "Đã lưu quyền hỏi.",
@@ -68,7 +71,7 @@ const STATE_TEXT = {
 
 const CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'";
 // addTenant / sessions.create errors that are expected outcomes, not faults: shown to the admin, not logged.
-const ADD_INVALID = ["tên không hợp lệ", "HEALTHCHECK_URL phải là URL https", "đã có đối tác này"];
+const ADD_INVALID = ["tên không hợp lệ", "đã có đối tác này"];
 const BUSY = "đang có một lần đăng nhập cho đối tác này";
 // same-origin, not no-referrer: under no-referrer browsers send `Origin: null` on form POSTs and every form is refused.
 // /q/* responses use no-referrer (the token is in the URL): qr-page.js sets its own headers, NO_REFERRER covers our 404.
@@ -209,7 +212,7 @@ const shell = (body) => `<header><div class="bar"><span class="brand">Toine · Q
 ${body}
 </main>`;
 
-const OK_MSGS = new Set(["added", "claude-saved", "qr-created", "confirmed", "cancelled", "restarted", "started", "deleted", "access-saved", "alert-code", "instructions-saved"]);
+const OK_MSGS = new Set(["added", "claude-saved", "qr-created", "confirmed", "cancelled", "restarted", "started", "deleted", "access-saved", "alert-code", "instructions-saved", "zalobot-saved"]);
 const notice = (msg) => (Object.hasOwn(MESSAGES, msg) ? `<p id="msg" class="notice ${OK_MSGS.has(msg) ? "ok" : "err"}" role="status">${esc(MESSAGES[msg])}</p>\n` : "");
 
 const loginPage = (msg) => page("Đăng nhập admin", `<div class="login"><div class="card">
@@ -218,7 +221,7 @@ ${notice(msg)}<form method="post" action="/admin/login" class="stack">
 <label>Mật khẩu <input type="password" name="password" autocomplete="current-password" required autofocus></label>
 <button class="primary">Đăng nhập</button></form></div></div>`);
 
-export function createAdminServer({ dataDir, publicUrl, auth, sessions, checkCredential, restartBot, removeBot, alertsEnabled = false, claudeBin = "claude", now = Date.now }) {
+export function createAdminServer({ dataDir, publicUrl, auth, sessions, checkCredential, restartBot, removeBot, alertsEnabled = () => false, saveZaloBotToken, claudeBin = "claude", now = Date.now }) {
   // publicUrl may be a function: with --local the port is known only after listen.
   const base = () => (typeof publicUrl === "function" ? publicUrl() : publicUrl);
   const linkBase = () => base().replace(/\/+$/, "");
@@ -249,7 +252,7 @@ export function createAdminServer({ dataDir, publicUrl, auth, sessions, checkCre
       : now() - st.at.getTime() > STALE_MS ? `Không phản hồi từ ${time(st.at)}`
       : `Đang chạy (ping ${time(st.at)})`;
     // name is the recipient's Zalo display name: their own text, always escaped
-    const alert = !alertsEnabled ? "" : `<br><small>Nhận cảnh báo Zalo: ${t.alert.chatId ? `<b>${esc(t.alert.name || "đã đăng ký")}</b>` : "chưa có ai"}${t.alert.code ? `<br>Mã đăng ký <b>${t.alert.code}</b>: người phụ trách nhắn mã này cho bot cảnh báo trên Zalo (dùng một lần, hết hạn sau 24 giờ).` : ""}</small>`;
+    const alert = !alertsEnabled() ? "" : `<br><small>Nhận cảnh báo Zalo: ${t.alert.chatId ? `<b>${esc(t.alert.name || "đã đăng ký")}</b>` : "chưa có ai"}${t.alert.code ? `<br>Mã đăng ký <b>${t.alert.code}</b>: người phụ trách nhắn mã này cho bot cảnh báo trên Zalo (dùng một lần, hết hạn sau 24 giờ).` : ""}</small>`;
     const expired = (s?.state === "declined" || s?.state === "error") && !s.token && !s.displayName; // never opened
     let login = s ? esc(expired ? "Link hết hạn" : STATE_TEXT[s.state] ?? "") : "";
     if (s?.token) {
@@ -271,7 +274,7 @@ export function createAdminServer({ dataDir, publicUrl, auth, sessions, checkCre
     return `<tr><td>${n}</td><td>${status}${alert}</td><td>${t.hasSession ? `<span class="badge ok">có</span><br><small>${time(t.sessionSavedAt)}</small>` : `<span class="badge">chưa</span>`}</td><td>${claude}</td><td>${login || `<span class="muted">—</span>`}</td><td><div class="actions">
 <form method="post" action="${action("claude")}" class="row"><input type="password" name="credential" autocomplete="new-password" placeholder="sk-ant-oat… hoặc sk-ant-api…" aria-label="Token hoặc API key Claude" required> <button>${c ? "Đổi Claude" : "Lưu Claude"}</button></form>
 <div class="row"><form method="post" action="${action("qr")}"><button>Tạo link QR</button></form>${restart}
-${alertsEnabled ? `<form method="post" action="${action("alertcode")}"><button>Tạo mã cảnh báo</button></form>` : ""}
+${alertsEnabled() ? `<form method="post" action="${action("alertcode")}"><button>Tạo mã cảnh báo</button></form>` : ""}
 <a href="${action("access")}">Quyền hỏi</a> <a href="${action("instructions")}">Chỉ dẫn${readInstructions(path.join(dataDir, t.name, "instructions.txt")) ? " (riêng)" : ""}</a></div>
 <form method="post" action="${action("delete")}" class="row"><input type="text" name="confirm" placeholder="gõ tên bot để xóa" aria-label="Gõ tên bot để xóa" required autocomplete="off"> <button class="danger">Xóa bot</button></form></div></td></tr>`;
   };
@@ -290,9 +293,13 @@ ${rows || `<tr><td colspan="6" class="empty">Chưa có bot nào. Thêm bot ở b
 <div class="card"><h2>Thêm bot</h2>
 <form method="post" action="/admin/tenants" class="row">
 <input type="text" name="name" placeholder="Tên bot" aria-label="Tên bot" required maxlength="64" pattern="[A-Za-z0-9_\\-]+" autocomplete="off">
-<input name="healthcheckUrl" type="url" placeholder="Healthcheck URL (https://...)" aria-label="Healthcheck URL" required autocomplete="off">
 <button class="primary">Thêm bot</button></form>
 <p class="muted" style="margin:8px 0 0">Tên chỉ gồm chữ, số, - và _ (tối đa 64 ký tự).</p></div>
+<div class="card"><h2>Cảnh báo qua Zalo</h2>
+<p class="muted" style="margin:0 0 8px">${alertsEnabled() ? "Đã có token: cảnh báo đang bật. Dán token mới để thay." : "Chưa có token: chưa có cảnh báo nào được gửi."} Token lấy từ OA "Zalo Bot Manager" trong Zalo (chọn "Tạo bot"). Token không bao giờ hiện lại ở đây.</p>
+<form method="post" action="/admin/zalobot" class="row">
+<input type="password" name="token" placeholder="Token bot Zalo" aria-label="Token bot Zalo" required maxlength="200" autocomplete="off">
+<button class="primary">Lưu token</button></form></div>
 <script>
 const state = () => fetch("/admin/state", { cache: "no-store" }).then((r) => r.text());
 const first = state().catch(() => null); // baseline right at load
@@ -348,7 +355,7 @@ ${inEffect}`));
 
   async function post(req, res, p) {
     const t = /^\/admin\/tenants\/([^/]+)\/(claude|qr|confirm|restart|delete|newlink|alertcode|instructions|access\/default|access\/group)$/.exec(p);
-    if (!t && !["/admin/login", "/admin/logout", "/admin/tenants", "/admin/instructions"].includes(p)) return send(res, 404);
+    if (!t && !["/admin/login", "/admin/logout", "/admin/tenants", "/admin/instructions", "/admin/zalobot"].includes(p)) return send(res, 404);
     const sid = sidOf(req);
     if (p !== "/admin/login" && !auth.check(sid)) return redirect(res);
     const name = t ? tenantFrom(t[1]) : null;
@@ -376,8 +383,17 @@ ${inEffect}`));
       }
       return send(res, 303, { Location: `${name ? `/admin/tenants/${name}/instructions` : "/admin/instructions"}?msg=${ok ? "instructions-saved" : "instructions-failed"}` });
     }
+    if (p === "/admin/zalobot") {
+      const token = field("token");
+      if (!ZALO_TOKEN_RE.test(token)) return redirect(res, "zalobot-failed");
+      try { saveZaloBotToken(token); } catch (e) {
+        console.error(describeError(e));
+        return redirect(res, "zalobot-failed");
+      }
+      return redirect(res, "zalobot-saved");
+    }
     if (p === "/admin/tenants") {
-      try { addTenant(dataDir, field("name"), field("healthcheckUrl")); } catch (e) {
+      try { addTenant(dataDir, field("name")); } catch (e) {
         if (!ADD_INVALID.includes(e?.message)) console.error(describeError(e));
         return redirect(res, "add-failed");
       }

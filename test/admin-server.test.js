@@ -47,10 +47,11 @@ async function setup(t, { check = async () => ({ ok: true }), restart = async ()
   const removes = [];
   const removeBot = async (a) => { removes.push(a); return remove(a); };
   const restarts = [];
+  const zaloTokens = [];
   const restartBot = async (a) => { restarts.push(a); return restart(a); };
   const server = createAdminServer({
     dataDir: relative ? path.relative(process.cwd(), dataDir) : dataDir,
-    publicUrl: PUBLIC, auth, sessions, checkCredential, restartBot, removeBot, alertsEnabled, claudeBin: "fake-claude", now: () => clock.t,
+    publicUrl: PUBLIC, auth, sessions, checkCredential, restartBot, removeBot, alertsEnabled: () => alertsEnabled, saveZaloBotToken: (x) => { if (x === "no") throw new Error("EACCES"); zaloTokens.push(x); }, claudeBin: "fake-claude", now: () => clock.t,
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const { port } = server.address();
@@ -91,7 +92,7 @@ async function setup(t, { check = async () => ({ ok: true }), restart = async ()
     return `sid=${sid}`;
   };
   const dashboard = async (cookie, q = "") => (await call("GET", "/admin" + q, { cookie })).text;
-  return { dataDir, auth, sessions, starts, checks, restarts, removes, call, login, dashboard, clock, port, server };
+  return { dataDir, auth, sessions, starts, checks, restarts, removes, zaloTokens, call, login, dashboard, clock, port, server };
 }
 
 const snapshot = (dir) => fs.readdirSync(dir, { recursive: true }).sort().map((f) => {
@@ -203,19 +204,18 @@ test("Origin đúng PUBLIC_URL → POST được; Referrer-Policy same-origin tr
   }
 });
 
-test("thêm bot → thư mục và .env có; dashboard liệt kê, không lộ healthcheck URL", async (t) => {
+test("thêm bot → thư mục và .env có; dashboard liệt kê", async (t) => {
   const s = await setup(t);
   const cookie = await s.login();
   const res = await s.call("POST", "/admin/tenants", { cookie, form: { name: "  lan  ", healthcheckUrl: ` ${HC} ` } });
   assert.equal(res.location, "/admin?msg=added");
   assert.ok(fs.existsSync(path.join(s.dataDir, "lan", ".env")));
-  assert.equal(readEnvFile(path.join(s.dataDir, "lan", ".env")).HEALTHCHECK_URL, HC);
   const page = await s.dashboard(cookie, "?msg=added");
   assert.match(page, /Đã thêm bot/);
   assert.match(page, />lan</);
 });
 
-test("thêm bot tên sai / URL http / trùng tên → add-failed, không tạo gì", async (t) => {
+test("thêm bot tên sai / trùng tên → add-failed, không tạo gì", async (t) => {
   const s = await setup(t);
   const cookie = await s.login();
   addTenant(s.dataDir, "lan", HC);
@@ -224,9 +224,6 @@ test("thêm bot tên sai / URL http / trùng tên → add-failed, không tạo g
     { name: `../${path.basename(s.dataDir)}-x`, healthcheckUrl: HC },
     { name: "a b", healthcheckUrl: HC },
     { name: "", healthcheckUrl: HC },
-    { name: "moi", healthcheckUrl: "http://hc.example/x" },
-    { name: "moi", healthcheckUrl: HC + "\nEVIL=1" },
-    { name: "moi" },
     { name: "lan", healthcheckUrl: HC },
   ]) {
     const res = await s.call("POST", "/admin/tenants", { cookie, form });
@@ -625,7 +622,7 @@ test("addTenant: lỗi kiểm tra dữ liệu không log; lỗi hệ thống →
   const logged = captureErrors(t);
   const cookie = await s.login();
   addTenant(s.dataDir, "lan", HC);
-  for (const form of [{ name: "a b", healthcheckUrl: HC }, { name: "moi", healthcheckUrl: "http://x" }, { name: "lan", healthcheckUrl: HC }]) {
+  for (const form of [{ name: "a b" }, { name: "lan" }]) {
     assert.equal((await s.call("POST", "/admin/tenants", { cookie, form })).location, "/admin?msg=add-failed");
   }
   assert.deepEqual(logged, []);
@@ -1061,4 +1058,22 @@ test("loginSaved: ghim tài khoản vừa lưu; auto → tự khởi động l�
   await s.server.loginSaved({ tenant: "lan", uid: null, auto: false });
   assert.equal(errors.mock.calls.length, 1);
   assert.equal(s.restarts.length, 1);
+});
+
+test("token bot Zalo: lưu qua trang admin, không hiện lại; sai dạng hoặc lỗi ghi → zalobot-failed; chưa đăng nhập → không lưu", async (t) => {
+  const s = await setup(t);
+  const logged = captureErrors(t);
+  const TOKEN = "123456789:abc-XYZ_1";
+  assert.equal((await s.call("POST", "/admin/zalobot", { form: { token: TOKEN } })).location, "/admin");
+  const cookie = await s.login();
+  assert.ok((await s.dashboard(cookie)).includes("Chưa có token"));
+  for (const bad of ["", "a b", "123/../x", "a\nB=1", "x".repeat(201)]) {
+    assert.equal((await s.call("POST", "/admin/zalobot", { cookie, form: { token: bad } })).location, "/admin?msg=zalobot-failed", bad);
+  }
+  assert.deepEqual([s.zaloTokens, logged], [[], []]);
+  assert.equal((await s.call("POST", "/admin/zalobot", { cookie, form: { token: ` ${TOKEN} ` } })).location, "/admin?msg=zalobot-saved");
+  assert.deepEqual(s.zaloTokens, [TOKEN]);
+  assert.ok(!(await s.dashboard(cookie, "?msg=zalobot-saved")).includes(TOKEN));
+  assert.equal((await s.call("POST", "/admin/zalobot", { cookie, form: { token: "no" } })).location, "/admin?msg=zalobot-failed");
+  assert.equal(logged.length, 1);
 });

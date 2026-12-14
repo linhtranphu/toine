@@ -70,7 +70,7 @@ test("listTenants: claude none / pro / api / cả hai / ngày hỏng", () => {
 
 test("addTenant: tạo thư mục 0o700, loadConfig đọc được", () => {
   addTenant(dir, "new1", "https://hc.example/x");
-  assert.equal(loadConfig("new1", dir).healthcheckUrl, "https://hc.example/x");
+  assert.equal(loadConfig("new1", dir).name, "new1");
   if (process.platform !== "win32") assert.equal(fs.statSync(path.join(dir, "new1")).mode & 0o777, 0o700);
   assert.deepEqual(listTenants(dir).map((t) => t.name), ["new1"]);
 });
@@ -78,15 +78,14 @@ test("addTenant: tạo thư mục 0o700, loadConfig đọc được", () => {
 test("addTenant: lỗi, không để lại thư mục", () => {
   mk("dup");
   assert.throws(() => addTenant(dir, "bad name", "https://x.y"), { message: "tên không hợp lệ" });
-  assert.throws(() => addTenant(dir, "n", "http://x.y"), { message: "HEALTHCHECK_URL phải là URL https" });
-  assert.throws(() => addTenant(dir, "n", "https://x y"), { message: "HEALTHCHECK_URL phải là URL https" });
   assert.throws(() => addTenant(dir, "dup", "https://x.y"), { message: "đã có đối tác này" });
   assert.deepEqual(fs.readdirSync(dir), ["dup"]);
 });
 
-test("setClaudeCredential: pro rồi api chỉ còn một dòng credential, giữ HEALTHCHECK_URL", () => {
+test("setClaudeCredential: pro rồi api chỉ còn một dòng credential, giữ các dòng khác", () => {
   addTenant(dir, "t", "https://hc.example/x");
   const env = path.join(dir, "t", ".env");
+  fs.writeFileSync(env, "HEALTHCHECK_URL=https://hc.example/x\n");
   setClaudeCredential(dir, "t", "pro", "tok-1", new Date("2026-05-06T00:00:00.000Z"));
   setClaudeCredential(dir, "t", "api", "key-2", new Date("2026-05-07T00:00:00.000Z"));
   assert.deepEqual(fs.readFileSync(env, "utf8").trim().split("\n").sort(), [
