@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { toRow, openStore } from "../src/store.js";
-import { createAsker, buildSystem, DEFAULT_INSTRUCTIONS, BUSY, SORRY, NO_CLAUDE } from "../src/ask.js";
+import { createAsker, buildSystem, mergeInstructions, DEFAULT_INSTRUCTIONS, BUSY, SORRY, NO_CLAUDE } from "../src/ask.js";
 
 const MIN = 60_000;
 const NOW = Date.UTC(2026, 11, 9, 9, 0); // 2026-12-09 16:00 in Asia/Ho_Chi_Minh
@@ -186,6 +186,15 @@ test("ngữ cảnh: dòng đúng định giờ Việt Nam, chỉ group đang h�
     "Người hỏi: Chi D (ID1)",
     "Câu hỏi: giờ họp?",
   ].join("\n"));
+});
+
+test("chỉ dẫn riêng bổ sung vào chỉ dẫn chung chứ không thay nó", () => {
+  assert.equal(mergeInstructions(null, null), DEFAULT_INSTRUCTIONS);
+  assert.equal(mergeInstructions("Chung.", null), "Chung.");
+  for (const [general, base] of [["Chung.", "Chung."], [null, DEFAULT_INSTRUCTIONS]]) {
+    const m = mergeInstructions(general, "Xưng em.");
+    assert.ok(m.startsWith(base) && m.endsWith("Xưng em.") && m.includes("theo chỉ dẫn chung"));
+  }
 });
 
 test("chỉ dẫn: riêng của bot thay cho mặc định, đọc lại ở mỗi câu hỏi; đọc lỗi → mặc định; quy tắc cố định luôn bao quanh", async (t) => {

@@ -1,7 +1,15 @@
 import crypto from "node:crypto";
 
 // What a bot does when the operator gave it no instructions and there is no general instructions file either.
-export const DEFAULT_INSTRUCTIONS = "Trả lời câu hỏi của người hỏi bằng tiếng Việt, ngắn gọn. Chỉ dựa vào các tin nhắn đã cho; nếu không thấy thông tin thì nói là không thấy.";
+export const DEFAULT_INSTRUCTIONS = `Trả lời bằng tiếng Việt, như một thư ký báo cáo cho sếp: đi thẳng vào nội dung, không mở bài, không kể lại diễn biến trao đổi, không lời chào hay câu kết.
+Khi tóm tắt hoặc liệt kê việc phải làm: mỗi việc một dòng bắt đầu bằng "- ", nêu việc cần làm, hạn (nếu có) và ai giao hoặc ai đang chờ (nếu có). Việc gấp hoặc có hạn gần nhất đặt trước. Các tin cùng nói về một việc thì gộp thành một dòng. Nêu đủ mọi việc còn dang dở, không bỏ sót; việc đã xong thì không nêu, trừ khi được hỏi.
+Chỉ dựa vào các tin nhắn đã cho; nếu không thấy thông tin thì nói là không thấy.`;
+
+// A bot's own instructions add to the general ones, never replace them: the general text always applies and wins a conflict.
+export function mergeInstructions(general, own) {
+  const base = general || DEFAULT_INSTRUCTIONS;
+  return own ? `${base}\n\nBỔ SUNG RIÊNG CHO BOT NÀY (thêm vào chỉ dẫn chung ở trên; chỗ nào mâu thuẫn thì theo chỉ dẫn chung):\n${own}` : base;
+}
 
 // Fixed rules around the operator's instructions. Group messages are written by anyone in the group, so they sit in a block
 // whose markers carry a per-question random code: a message cannot close the block or pose as the operator.

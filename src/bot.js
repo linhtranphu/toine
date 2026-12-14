@@ -4,7 +4,7 @@ import { reconcile as realReconcile } from "./reconcile.js";
 import { toRow as realToRow, backupIfDue as realBackupIfDue } from "./store.js";
 import { saveCredentials as realSaveCredentials } from "./session.js";
 import { describeError as realDescribeError } from "./describe-error.js";
-import { createAsker as realCreateAsker } from "./ask.js";
+import { createAsker as realCreateAsker, mergeInstructions } from "./ask.js";
 import { askClaude as realAskClaude } from "./claude.js";
 import { readInstructions } from "./instructions.js";
 import fs from "node:fs";
@@ -33,7 +33,7 @@ export function startBot({ api, store, notify, config, creds, exit, deps = {} })
 
   const asker = createAsker({
     api, store, notify, now,
-    instructions: () => readInstructions(config.instructionsPath) ?? readInstructions(config.defaultInstructionsPath),
+    instructions: () => mergeInstructions(readInstructions(config.defaultInstructionsPath), readInstructions(config.instructionsPath)),
     askClaude: (o) => askClaude({ ...o, envPath: config.envPath, configDir: config.claudeConfigDir, adminEnvPath: config.adminEnvPath }),
   });
 
