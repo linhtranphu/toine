@@ -211,7 +211,7 @@ test("askClaude: token Pro → askClaudeCode với sonnet, bin mặc định, t�
   let seen;
   const out = await run(p, { askClaudeCode: async (a) => { seen = a; return "xong"; } }, { timeoutMs: 777 });
   assert.equal(out, "xong");
-  assert.deepEqual(seen, { bin: "claude", token: TOKEN, configDir: p.configDir, model: "sonnet", input: `SYS\n\n${INPUT}`, timeoutMs: 777 });
+  assert.deepEqual(seen, { bin: "claude", token: TOKEN, configDir: p.configDir, model: "sonnet", input: `SYS\n\n${INPUT}`, image: undefined, timeoutMs: 777 });
   assert.ok(fs.statSync(p.configDir).isDirectory());
 });
 
@@ -315,4 +315,19 @@ test("askClaude: lỗi bất ngờ (đọc file, tạo thư mục) → FAILED, t
   fs.mkdirSync(path.dirname(c.configDir));
   fs.writeFileSync(c.configDir, "file");
   await check(run(c, { askClaudeCode: async () => "x" }), c.configDir);
+});
+
+test("askClaudeCode có ảnh: ảnh đi qua stdin dạng stream-json, công cụ vẫn tắt hết; câu trả lời lấy từ dòng result; result lỗi hoặc thiếu → ném", async () => {
+  const image = { data: Buffer.from("PNGDATA"), mediaType: "image/png" };
+  const ok = fakeSpawn((c) => { c.stdout.write('{"type":"system"}\nrác\n{"type":"result","is_error":false,"result":"  chữ trong ảnh "}\n'); c.emit("close", 0); });
+  assert.equal(await ask(ok.spawn, { image }), "chữ trong ảnh");
+  assert.deepEqual(ok.calls[0].args, ["-p", "--tools", "", "--no-session-persistence", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]);
+  assert.deepEqual(JSON.parse(ok.calls[0].child.stdinText), { type: "user", message: { role: "user", content: [
+    { type: "image", source: { type: "base64", media_type: "image/png", data: image.data.toString("base64") } },
+    { type: "text", text: INPUT },
+  ] } });
+  for (const out of ['{"type":"result","is_error":true,"result":"x"}\n', '{"type":"assistant"}\n', ""]) {
+    const bad = fakeSpawn((c) => { c.stdout.write(out); c.emit("close", 0); });
+    await assert.rejects(ask(bad.spawn, { image }), (e) => e.code === "FAILED" && !e.message.includes("x"));
+  }
 });

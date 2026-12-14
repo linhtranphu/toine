@@ -212,7 +212,7 @@ test("thêm bot → thư mục và .env có; dashboard liệt kê", async (t) =>
   assert.ok(fs.existsSync(path.join(s.dataDir, "lan", ".env")));
   const page = await s.dashboard(cookie, "?msg=added");
   assert.match(page, /Đã thêm bot/);
-  assert.match(page, />lan</);
+  assert.match(page, /<h2>lan </);
 });
 
 test("thêm bot tên sai / trùng tên → add-failed, không tạo gì", async (t) => {
@@ -339,7 +339,7 @@ test("link hết hạn chưa từng mở → 'Link hết hạn'; đã có tên �
     { tenant: "d", state: "error", displayName: "", token: "f".repeat(32) },
   ];
   const page = await s.dashboard(cookie);
-  const cell = (n) => new RegExp(`<tr><td>${n}</td>(?:<td>.*?</td>){3}<td>(.*?)(?:<br>|</td>)`, "s").exec(page)[1];
+  const cell = (n) => new RegExp(`data-bot="${n}".*?<div data-part="login"[^>]*>(.*?)(?:<br>|</div>)`, "s").exec(page)[1];
   assert.equal(cell("a"), "Link hết hạn");
   assert.equal(cell("b"), "Link hết hạn");
   assert.equal(cell("c"), "Đã hủy");
@@ -819,7 +819,7 @@ test("quyền hỏi: tên có HTML được escape, kể cả trong thuộc tín
   assert.ok(page.includes("Người hỏi mặc định (được hỏi ở mọi group)"));
   assert.ok(page.includes('href="/admin"'));
   assert.ok(!page.includes(ACCESS_TEXT));
-  assert.ok((await s.dashboard(cookie)).includes('<a href="/admin/tenants/lan/access">Quyền hỏi</a>'));
+  assert.ok((await s.dashboard(cookie)).includes('<a class="btn" href="/admin/tenants/lan/access">Quyền hỏi</a>'));
 });
 
 test("quyền hỏi: tick rồi lưu → trang hiện đã tick; id lạ → access-failed, không ghi; msg hiện đúng chữ", async (t) => {
@@ -848,6 +848,14 @@ test("quyền hỏi: tick rồi lưu → trang hiện đã tick; id lạ → acc
     assert.equal((await s.call("GET", "/admin/tenants/lan/access" + q, { cookie })).text, plain, q);
   }
   assert.equal((await s.call("POST", DEFAULT, { cookie, form: "" })).location, SAVED); // an empty list clears it
+  assert.deepEqual(permRows(s.dataDir), ["g1:u2"]);
+  // photo reading: one switch per group, off until ticked, saved with the group's form
+  const imagesOn = async () => [...(await s.call("GET", "/admin/tenants/lan/access", { cookie })).text.matchAll(/name="group_id" value="([^"]+)">[^]*?name="images" value="1"( checked)?>/g)].map((m) => m[1] + (m[2] ? ":on" : ":off"));
+  assert.deepEqual(await imagesOn(), ["g1:off", "g2:off"]);
+  assert.equal((await s.call("POST", GROUP, { cookie, form: "group_id=g2&images=1" })).location, SAVED);
+  assert.deepEqual(await imagesOn(), ["g1:off", "g2:on"]);
+  assert.equal((await s.call("POST", GROUP, { cookie, form: "group_id=g2" })).location, SAVED);
+  assert.deepEqual(await imagesOn(), ["g1:off", "g2:off"]);
   assert.deepEqual(permRows(s.dataDir), ["g1:u2"]);
 });
 
@@ -889,12 +897,12 @@ test("cột Trạng thái: chưa có / đang chạy / không phản hồi sau 15
   put("c", { at: s.clock.t - 15 * 60_000 - 1, ok: true, text: "" });
   put("d", { at: s.clock.t, ok: false, text: "cần login lại: <b>phiên</b> bị từ chối" });
   let page = await s.dashboard(cookie);
-  const cell = (n) => new RegExp(`<tr><td>${n}</td><td>(.*?)</td>`, "s").exec(page)[1];
+  const cell = (n) => new RegExp(`data-bot="${n}".*?<div data-part="status">(.*?)</div>`, "s").exec(page)[1];
   assert.equal(cell("a"), "chưa có");
   assert.match(cell("b"), /^Đang chạy \(ping /);
   assert.match(cell("c"), /^Không phản hồi từ /);
   assert.match(cell("d"), /^Sự cố lúc .*: cần login lại: &lt;b&gt;phiên&lt;\/b&gt; bị từ chối$/);
-  assert.ok(page.includes("<th>Trạng thái</th>"));
+  assert.deepEqual([...page.matchAll(/<h2>(\w) <span class="badge (\w*)">([^<]+)</g)].map((m) => m.slice(1).join("|")), ["a||Chưa chạy", "b|ok|Đang chạy", "c|err|Không phản hồi", "d|err|Sự cố"]);
   assert.ok(page.includes("<button>Lưu Claude</button>") && !page.includes("<button>Đổi Claude</button>"));
   await s.call("POST", "/admin/tenants/a/claude", { cookie, form: { credential: PRO } });
   page = await s.dashboard(cookie);
@@ -1005,7 +1013,7 @@ test("chỉ dẫn: trang chung và trang riêng từng bot; lưu, hiện lại (
   assert.ok(!fs.existsSync(own) && !fs.existsSync(general));
   const cookie = await s.login();
   assert.equal((await s.call("GET", "/admin/tenants/khong-co/instructions", { cookie })).status, 404);
-  assert.ok((await s.dashboard(cookie)).includes('<a href="/admin/tenants/lan/instructions">Chỉ dẫn</a>'));
+  assert.ok((await s.dashboard(cookie)).includes('<a class="btn" href="/admin/tenants/lan/instructions">Chỉ dẫn</a>'));
 
   assert.equal((await s.call("POST", "/admin/instructions", { cookie, form: { instructions: "Chung: xưng tôi.\r\n<b>x</b>" } })).location, "/admin/instructions?msg=instructions-saved");
   assert.equal(fs.readFileSync(general, "utf8"), "Chung: xưng tôi.\n<b>x</b>\n");
@@ -1157,4 +1165,22 @@ test("trang ghi nhớ: link ở dòng của bot; hiện tên group và mốc, kh
   assert.deepEqual([store.memo("g1"), store.memo("g2"), store.count()], [null, null, 1]);
   store.close();
   assert.ok((await view("?msg=memo-cleared")).includes("Đã xóa ghi nhớ"));
+});
+
+test("bố cục: mỗi bot một thẻ chia mục theo công năng; thanh điều hướng và tab của bot đánh dấu trang đang xem; xóa bot nằm trong mục gập", async (t) => {
+  const s = await setup(t, { alertsEnabled: true });
+  const cookie = await s.login();
+  addTenant(s.dataDir, "lan");
+  const page = await s.dashboard(cookie);
+  assert.deepEqual([...page.matchAll(/<h3>([^<]+)<\/h3>/g)].map((m) => m[1]), ["Trạng thái", "Phiên Zalo", "Claude", "Cảnh báo Zalo", "Trả lời trong group"]);
+  assert.ok(page.includes('<a href="/admin" aria-current="page">Bot</a><a href="/admin/instructions">Chỉ dẫn chung</a>'));
+  assert.match(page, /<details class="danger"><summary>Xóa bot này<\/summary>\s*<form method="post" action="\/admin\/tenants\/lan\/delete"/);
+  assert.ok(page.includes('name="viewport" content="width=device-width,initial-scale=1"') && page.includes('input:not([type=hidden])'));
+  for (const [k, label] of [["access", "Quyền hỏi"], ["memos", "Ghi nhớ"], ["instructions", "Chỉ dẫn"]]) {
+    const sub = (await s.call("GET", `/admin/tenants/lan/${k}`, { cookie })).text;
+    assert.ok(sub.includes(`<h1>${label} — lan</h1>`) && sub.includes(`<a href="/admin/tenants/lan/${k}" aria-current="page">${label}</a>`), k);
+    assert.equal(sub.match(/aria-current="page"/g).length, 2, "the Bot entry of the top bar and this tab");
+  }
+  const general = (await s.call("GET", "/admin/instructions", { cookie })).text;
+  assert.ok(general.includes('<a href="/admin/instructions" aria-current="page">Chỉ dẫn chung</a>') && !general.includes('class="tabs"'));
 });

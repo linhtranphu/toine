@@ -49,7 +49,7 @@ const MESSAGES = {
   "delete-failed": "Không xóa được bot. Xem log của máy chủ.",
   "link-rotated": "Đã đổi link cố định. Link cũ không còn dùng được.",
   "link-failed": "Không đổi được link cố định.",
-  "alert-code": "Đã tạo mã cảnh báo — xem cột Trạng thái.",
+  "alert-code": "Đã tạo mã cảnh báo — xem mục Cảnh báo Zalo của bot.",
   "alert-code-failed": "Không tạo được mã cảnh báo.",
   "alert-off": "Đã tắt cảnh báo Zalo cho bot này.",
   "alert-on": "Đã bật cảnh báo Zalo cho bot này.",
@@ -140,21 +140,33 @@ const STYLE = `:root{--bg:#f6f7f9;--card:#fff;--text:#1f2328;--muted:#656d76;--b
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 header{background:var(--card);border-bottom:1px solid var(--border)}
-.bar,main{max-width:1180px;margin:auto;padding:12px 16px}
-.bar{display:flex;align-items:center;justify-content:space-between;gap:12px}
-.brand{font-weight:600;font-size:16px}
+.bar,main{max-width:1080px;margin:auto;padding:10px 16px}
+.bar{display:flex;align-items:center;gap:4px 16px;flex-wrap:wrap}
+.brand{font-weight:600;font-size:16px;margin-right:auto}
+.bar nav{display:flex;gap:4px}
+.bar nav a{padding:6px 10px;border-radius:6px;color:var(--text)}
+.bar nav a[aria-current]{background:var(--bg);font-weight:600}
 main{padding-top:24px;padding-bottom:32px}
 h1{font-size:20px;margin:0 0 16px}
 h2{font-size:15px;margin:0 0 12px}
 .card{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:16px;margin-bottom:20px}
-.card.flush{padding:0;overflow-x:auto}
-table{width:100%;border-collapse:collapse}
-th,td{text-align:left;vertical-align:top;padding:12px 14px;border-bottom:1px solid var(--border)}
-th{font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);background:var(--bg)}
-tr:last-child td{border-bottom:0}
-td:first-child{font-weight:600}
-td.empty{font-weight:400;color:var(--muted);text-align:center;padding:24px}
-td a{word-break:break-all}
+h3{font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin:0 0 8px}
+.group{font-size:13px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin:28px 0 12px}
+.bot-head{display:flex;align-items:center;justify-content:space-between;gap:8px 12px;flex-wrap:wrap;margin-bottom:12px}
+.bot-head h2{margin:0;font-size:17px;overflow-wrap:anywhere}
+.sections{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:12px}
+.sec{border:1px solid var(--border);border-radius:6px;padding:12px;min-width:0;overflow-wrap:anywhere}
+.sec .row{margin-top:10px}
+.sec a{word-break:break-all}
+a.btn{display:inline-block;border:1px solid var(--border);border-radius:6px;padding:6px 12px;color:var(--text);background:var(--card);white-space:nowrap;word-break:normal}
+a.btn:hover{background:var(--bg);text-decoration:none}
+details.danger{margin-top:12px}
+details.danger summary{cursor:pointer;color:var(--muted);padding:4px 0}
+details.danger form{margin-top:8px}
+.tabs{display:flex;gap:4px;overflow-x:auto;margin:0 0 20px;border-bottom:1px solid var(--border)}
+.tabs a{padding:8px 12px;white-space:nowrap;color:var(--muted);border-bottom:2px solid transparent;margin-bottom:-1px}
+.tabs a[aria-current]{color:var(--text);border-color:var(--accent);font-weight:600}
+.back{margin:0 0 8px}
 input{font:inherit;color:inherit}
 input[type=password],input[type=url],input[type=text],textarea{background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:6px 10px;min-width:0}
 textarea{font:inherit;color:inherit;width:100%;min-height:220px;resize:vertical}
@@ -168,11 +180,11 @@ button.danger{color:var(--err)}
 form{margin:0}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .row input{flex:1 1 180px}
-.actions{display:flex;flex-direction:column;gap:8px;min-width:280px}
 .stack{display:flex;flex-direction:column;gap:12px}
 .stack label{display:flex;flex-direction:column;gap:4px;font-weight:500}
 .badge{display:inline-block;white-space:nowrap;padding:1px 8px;border-radius:999px;font-size:12px;font-weight:500;border:1px solid var(--border);color:var(--muted)}
 .badge.ok{background:var(--ok-bg);color:var(--ok);border-color:transparent}
+.badge.err{background:var(--err-bg);color:var(--err);border-color:transparent}
 .notice{padding:10px 14px;border-radius:6px;margin:0 0 20px;border:1px solid}
 .notice.ok{background:var(--ok-bg);color:var(--ok)}
 .notice.err{background:var(--err-bg);color:var(--err)}
@@ -182,25 +194,18 @@ a:hover{text-decoration:underline}
 .login{max-width:380px;margin:12vh auto;padding:0 16px}
 .checks{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:4px 16px;margin-bottom:12px}
 .checks label{display:flex;gap:8px;align-items:baseline;padding:4px 0}
+label.check{display:flex;gap:8px;align-items:flex-start}
+label.check input{margin-top:3px}
 @media (max-width:720px){
 .bar,main{padding-left:12px;padding-right:12px}
 main{padding-top:16px}
-input[type=password],input[type=url],input[type=text]{font-size:16px;padding:9px 10px}
-button{padding:9px 14px}
-.card.flush{overflow-x:visible}
-.card.flush thead{display:none}
-.card.flush table,.card.flush tbody,.card.flush tr,.card.flush td{display:block}
-.card.flush tr{padding:8px 0;border-bottom:1px solid var(--border)}
-.card.flush tr:last-child{border-bottom:0}
-.card.flush td{border:0;padding:6px 14px;overflow-wrap:anywhere}
-.card.flush td:first-child{font-size:16px}
-.card.flush td:nth-child(n+2)::before{display:block;font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin-bottom:2px}
-.card.flush td:nth-child(2)::before{content:"Trạng thái"}
-.card.flush td:nth-child(3)::before{content:"Phiên Zalo"}
-.card.flush td:nth-child(4)::before{content:"Claude"}
-.card.flush td:nth-child(5)::before{content:"Đăng nhập QR"}
-.card.flush td:nth-child(6)::before{content:"Thao tác"}
-.actions{min-width:0}
+input[type=password],input[type=url],input[type=text],textarea{font-size:16px;padding:9px 10px}
+button,a.btn{padding:9px 14px}
+.card{padding:12px;margin-bottom:14px}
+.sections{grid-template-columns:1fr}
+.wide{display:none}
+.tabs a,.bar nav a{padding:10px 12px}
+input[type=checkbox]{width:18px;height:18px;flex:none}
 .checks{grid-template-columns:1fr}
 .checks label{padding:8px 0;overflow-wrap:anywhere}
 .login{margin-top:6vh}
@@ -213,8 +218,9 @@ const page = (title, body) => `<!doctype html>
 ${body}
 </body></html>`;
 
-// Signed-in pages: top bar with the logout button.
-const shell = (body) => `<header><div class="bar"><span class="brand">Toine · Quản trị bot</span>
+// Signed-in pages: top bar with the two top-level places and the logout button. at: "bots" or "general".
+const shell = (body, at = "bots") => `<header><div class="bar"><span class="brand">Toine<span class="wide"> · Quản trị bot</span></span>
+<nav aria-label="Trang"><a href="/admin"${at === "bots" ? ' aria-current="page"' : ""}>Bot</a><a href="/admin/instructions"${at === "general" ? ' aria-current="page"' : ""}>Chỉ dẫn chung</a></nav>
 <form method="post" action="/admin/logout"><button>Đăng xuất</button></form></div></header>
 <main>
 ${body}
@@ -260,7 +266,7 @@ export function createAdminServer({ dataDir, publicUrl, auth, sessions, checkCre
       : now() - st.at.getTime() > STALE_MS ? `Không phản hồi từ ${time(st.at)}`
       : `Đang chạy (ping ${time(st.at)})`;
     // name is the recipient's Zalo display name: their own text, always escaped
-    const alert = !alertsEnabled() ? "" : `<br><small>Nhận cảnh báo Zalo: ${t.alert.chatId ? `<b>${esc(t.alert.name || "đã đăng ký")}</b>${t.alert.off ? " (đang tắt)" : ""}${t.alert.failAt === null ? "" : `<br><b>Gửi cảnh báo thất bại${t.alert.failCode ? ` (mã ${t.alert.failCode})` : ""}</b>: ${t.alert.failCode === 429 ? "bot cảnh báo đã hết hạn mức tin trong tháng." : "Zalo chỉ cho bot nhắn người đã nhắn cho nó. Nhờ người này mở bot cảnh báo trên Zalo và nhắn một tin bất kỳ; bot sẽ gửi lại trong một phút."}`}` : "chưa có ai"}${t.alert.code ? `<br>Mã đăng ký <b>${t.alert.code}</b>: người phụ trách nhắn mã này cho bot cảnh báo trên Zalo (dùng một lần, hết hạn sau 24 giờ).` : ""}</small>`;
+    const alert = !alertsEnabled() ? "" : `<small>Nhận cảnh báo Zalo: ${t.alert.chatId ? `<b>${esc(t.alert.name || "đã đăng ký")}</b>${t.alert.off ? " (đang tắt)" : ""}${t.alert.failAt === null ? "" : `<br><b>Gửi cảnh báo thất bại${t.alert.failCode ? ` (mã ${t.alert.failCode})` : ""}</b>: ${t.alert.failCode === 429 ? "bot cảnh báo đã hết hạn mức tin trong tháng." : "Zalo chỉ cho bot nhắn người đã nhắn cho nó. Nhờ người này mở bot cảnh báo trên Zalo và nhắn một tin bất kỳ; bot sẽ gửi lại trong một phút."}`}` : "chưa có ai"}${t.alert.code ? `<br>Mã đăng ký <b>${t.alert.code}</b>: người phụ trách nhắn mã này cho bot cảnh báo trên Zalo (dùng một lần, hết hạn sau 24 giờ).` : ""}</small>`;
     const expired = (s?.state === "declined" || s?.state === "error") && !s.token && !s.displayName; // never opened
     let login = s ? esc(expired ? "Link hết hạn" : STATE_TEXT[s.state] ?? "") : "";
     if (s?.token) {
@@ -277,28 +283,34 @@ export function createAdminServer({ dataDir, publicUrl, auth, sessions, checkCre
       login += `<br><small>Link cố định (chỉ tài khoản Zalo ${esc(t.zaloUid)} quét được, không cần xác nhận):</small> <a href="${esc(link)}">${esc(link)}</a>
 <form method="post" action="${action("newlink")}" class="row" style="margin-top:6px"><button>Đổi link</button></form>`;
     }
-    const restart = t.hasSession && isPm2SafeName(t.name) ? `
-<form method="post" action="${action("restart")}"><button>Khởi động lại bot</button></form>` : "";
-    return `<tr><td>${n}</td><td>${status}${alert}</td><td>${t.hasSession ? `<span class="badge ok">có</span><br><small>${time(t.sessionSavedAt)}</small>` : `<span class="badge">chưa</span>`}</td><td>${claude}</td><td>${login || `<span class="muted">—</span>`}</td><td><div class="actions">
-<form method="post" action="${action("claude")}" class="row"><input type="password" name="credential" autocomplete="new-password" placeholder="sk-ant-oat… hoặc sk-ant-api…" aria-label="Token hoặc API key Claude" required> <button>${c ? "Đổi Claude" : "Lưu Claude"}</button></form>
-<div class="row"><form method="post" action="${action("qr")}"><button>Tạo link QR</button></form>${restart}
-${alertsEnabled() ? `<form method="post" action="${action("alertcode")}"><button>Tạo mã cảnh báo</button></form>` : ""}
-${alertsEnabled() && t.alert.chatId ? `<form method="post" action="${action("alerttoggle")}"><input type="hidden" name="off" value="${t.alert.off ? "0" : "1"}"><button>${t.alert.off ? "Bật cảnh báo" : "Tắt cảnh báo"}</button></form>` : ""}
-<a href="${action("access")}">Quyền hỏi</a> <a href="${action("memos")}">Ghi nhớ</a> <a href="${action("instructions")}">Chỉ dẫn${readInstructions(path.join(dataDir, t.name, "instructions.txt")) ? " (riêng)" : ""}</a></div>
-<form method="post" action="${action("delete")}" class="row"><input type="text" name="confirm" placeholder="gõ tên bot để xóa" aria-label="Gõ tên bot để xóa" required autocomplete="off"> <button class="danger">Xóa bot</button></form></div></td></tr>`;
+    const restart = t.hasSession && isPm2SafeName(t.name) ? `<form method="post" action="${action("restart")}"><button>Khởi động lại bot</button></form>` : "";
+    const badge = !st ? ["", "Chưa chạy"] : !st.ok ? ["err", "Sự cố"] : now() - st.at.getTime() > STALE_MS ? ["err", "Không phản hồi"] : ["ok", "Đang chạy"];
+    return `<section class="card" data-bot="${n}">
+<div class="bot-head"><h2>${n} <span class="badge ${badge[0]}">${badge[1]}</span></h2>${restart}</div>
+<div class="sections">
+<div class="sec"><h3>Trạng thái</h3><div data-part="status">${status}</div></div>
+<div class="sec"><h3>Phiên Zalo</h3>${t.hasSession ? `<span class="badge ok">có</span> <small>${time(t.sessionSavedAt)}</small>` : `<span class="badge">chưa</span>`}
+${login ? `<div data-part="login" style="margin-top:8px">${login}</div>` : ""}
+<div class="row"><form method="post" action="${action("qr")}"><button>Tạo link QR</button></form></div></div>
+<div class="sec"><h3>Claude</h3>${claude}
+<form method="post" action="${action("claude")}" class="row"><input type="password" name="credential" autocomplete="new-password" placeholder="sk-ant-oat… hoặc sk-ant-api…" aria-label="Token hoặc API key Claude" required> <button>${c ? "Đổi Claude" : "Lưu Claude"}</button></form></div>
+${alertsEnabled() ? `<div class="sec"><h3>Cảnh báo Zalo</h3><div data-part="alert">${alert}</div>
+<div class="row"><form method="post" action="${action("alertcode")}"><button>Tạo mã cảnh báo</button></form>
+${t.alert.chatId ? `<form method="post" action="${action("alerttoggle")}"><input type="hidden" name="off" value="${t.alert.off ? "0" : "1"}"><button>${t.alert.off ? "Bật cảnh báo" : "Tắt cảnh báo"}</button></form>` : ""}</div></div>` : ""}
+<div class="sec"><h3>Trả lời trong group</h3><span class="muted">Ai được hỏi và group nào được đọc ảnh, bot đang nhớ gì, bot trả lời theo chỉ dẫn nào.</span>
+<div class="row"><a class="btn" href="${action("access")}">Quyền hỏi</a> <a class="btn" href="${action("memos")}">Ghi nhớ</a> <a class="btn" href="${action("instructions")}">Chỉ dẫn${readInstructions(path.join(dataDir, t.name, "instructions.txt")) ? " (riêng)" : ""}</a></div></div>
+</div>
+<details class="danger"><summary>Xóa bot này</summary>
+<form method="post" action="${action("delete")}" class="row"><input type="text" name="confirm" placeholder="gõ tên bot để xóa" aria-label="Gõ tên bot để xóa" required autocomplete="off"> <button class="danger">Xóa bot</button></form></details>
+</section>`;
   };
 
   const dashboard = (msg) => {
     const status = new Map(sessions.status().map((s) => [s.tenant, s]));
     const rows = listTenants(dataDir).map((t) => row(t, status.get(t.name))).join("\n");
     return page("Trang admin", shell(`<h1>Bot</h1>
-${notice(msg)}<p><a href="/admin/instructions">Chỉ dẫn chung cho mọi bot</a></p>
-<div class="card flush"><table>
-<thead><tr><th>Bot</th><th>Trạng thái</th><th>Phiên Zalo</th><th>Claude</th><th>Đăng nhập QR</th><th>Thao tác</th></tr></thead>
-<tbody>
-${rows || `<tr><td colspan="6" class="empty">Chưa có bot nào. Thêm bot ở bên dưới.</td></tr>`}
-</tbody>
-</table></div>
+${notice(msg)}${rows || `<div class="card"><p class="muted" style="margin:0">Chưa có bot nào. Thêm bot ở bên dưới.</p></div>`}
+<h2 class="group">Cài đặt chung</h2>
 <div class="card"><h2>Thêm bot</h2>
 <form method="post" action="/admin/tenants" class="row">
 <input type="text" name="name" placeholder="Tên bot" aria-label="Tên bot" required maxlength="64" pattern="[A-Za-z0-9_\\-]+" autocomplete="off">
@@ -309,27 +321,35 @@ ${rows || `<tr><td colspan="6" class="empty">Chưa có bot nào. Thêm bot ở b
 <form method="post" action="/admin/zalobot" class="row">
 <input type="password" name="token" placeholder="Token bot Zalo" aria-label="Token bot Zalo" required maxlength="200" autocomplete="off">
 <button class="primary">Lưu token</button></form></div>
+<div class="card"><h2>Chỉ dẫn chung</h2>
+<p class="muted" style="margin:0 0 8px">Cách trả lời áp dụng cho mọi bot; từng bot có thể bổ sung chỉ dẫn riêng.</p>
+<a class="btn" href="/admin/instructions">Chỉ dẫn chung cho mọi bot</a></div>
 <script>
 const state = () => fetch("/admin/state", { cache: "no-store" }).then((r) => r.text());
 const first = state().catch(() => null); // baseline right at load
 setInterval(async () => {
   try {
     const [was, now] = [await first, await state()];
-    const busy = [...document.querySelectorAll("input")].some((i) => i === document.activeElement || i.value);
+    const busy = [...document.querySelectorAll("input:not([type=hidden])")].some((i) => i === document.activeElement || i.value);
     if (was !== null && now !== was && !busy) location.replace("/admin");
   } catch {}
 }, 3000);
 </script>`));
   };
 
+  // Head of a bot's page: back link, title, and the bot's three pages as tabs. n is the escaped name.
+  const TABS = [["access", "Quyền hỏi"], ["memos", "Ghi nhớ"], ["instructions", "Chỉ dẫn"]];
+  const botHead = (n, at, msg) => `<p class="back"><a href="/admin">← Danh sách bot</a></p>
+<h1>${TABS.find((x) => x[0] === at)[1]} — ${n}</h1>
+<nav class="tabs" aria-label="Trang của bot">${TABS.map(([k, label]) => `<a href="/admin/tenants/${n}/${k}"${k === at ? ' aria-current="page"' : ""}>${label}</a>`).join("")}</nav>
+${notice(msg)}`;
+
   // shortcut: one page with every group and member, no pagination, and each load scans all of messages synchronously (about 3.6 s at
   // 300k rows, blocking the whole admin server meanwhile); upgrade to a members table or a sender index kept by the bot when stores grow.
   const accessPage = (name, msg) => {
     const n = esc(name);
     const data = readAccess(path.join(dataDir, name, "messages.sqlite"));
-    const head = `<p style="margin:0 0 8px"><a href="/admin">← Danh sách bot</a></p>
-<h1>Quyền hỏi — ${n}</h1>
-${notice(msg)}`;
+    const head = botHead(n, "access", msg);
     if (!data) return page("Quyền hỏi", shell(`${head}<div class="card"><p class="muted" style="margin:0">Bot này chưa chạy lần nào nên chưa có dữ liệu. Hãy khởi động bot rồi quay lại.</p></div>`));
     const label = (x) => esc(x.name?.trim() ? x.name : x.id); // null or blank name: the id
     const box = (p, checked) => `<label><input type="checkbox" name="user_id" value="${esc(p.id)}"${checked ? " checked" : ""}> ${label(p)} <small>(${esc(p.id)})</small></label>`;
@@ -337,6 +357,7 @@ ${notice(msg)}`;
     const groups = data.groups.map((g) => `<div class="card"><h2>${label(g)}</h2>
 <form method="post" action="/admin/tenants/${n}/access/group"><input type="hidden" name="group_id" value="${esc(g.id)}">
 ${list(g.members.map((m) => box(m, m.allowed)))}
+<p><label class="check"><input type="checkbox" name="images" value="1"${g.images ? " checked" : ""}> Cho đọc ảnh trong group này: khi một người có quyền hỏi trả lời (reply) vào một ảnh và tag bot, bot gửi ảnh đó cho Claude để đọc. Ảnh không ai hỏi thì không bao giờ được đọc.</label></p>
 <button class="primary">Lưu</button></form></div>`).join("\n");
     return page("Quyền hỏi", shell(`${head}<p class="muted">Một người chỉ hiện ở đây sau khi đã nhắn ít nhất một tin trong một group có bot.</p>
 <div class="card"><h2>Người hỏi mặc định (được hỏi ở mọi group)</h2>
@@ -358,9 +379,7 @@ ${groups}`));
 <p class="muted">Đã ghi nhớ tới ${esc(memoTime.format(m.uptoTs))} · ${m.chars} ký tự</p>
 ${forget(m.id, "Xóa ghi nhớ của group này")}</div>`).join("\n")}
 ${memos.length > 1 ? `<div class="card">${forget(null, "Xóa ghi nhớ của mọi group")}</div>` : ""}`;
-    return page("Ghi nhớ", shell(`<p style="margin:0 0 8px"><a href="/admin">← Danh sách bot</a></p>
-<h1>Ghi nhớ — ${n}</h1>
-${notice(msg)}<p class="muted">Bot gửi tin gốc của group cho Claude ở mỗi câu hỏi. Khi phần tin chưa ghi nhớ của một group vượt 150.000 ký tự, bot tóm các tin cũ hơn 3 ngày thành một bản ghi nhớ và từ đó không gửi lại các tin ấy nữa; group ít tin thì không bị tóm tắt. Nội dung bản ghi nhớ không hiện ở đây. Nếu bot nhắc việc đã xong hoặc nhớ sai, hãy xóa bản ghi nhớ của group đó: bot đọc lại tin gốc và ghi nhớ lại từ đầu.</p>
+    return page("Ghi nhớ", shell(`${botHead(n, "memos", msg)}<p class="muted">Bot gửi tin gốc của group cho Claude ở mỗi câu hỏi. Khi phần tin chưa ghi nhớ của một group vượt 150.000 ký tự, bot tóm các tin cũ hơn 3 ngày thành một bản ghi nhớ và từ đó không gửi lại các tin ấy nữa; group ít tin thì không bị tóm tắt. Nội dung bản ghi nhớ không hiện ở đây. Nếu bot nhắc việc đã xong hoặc nhớ sai, hãy xóa bản ghi nhớ của group đó: bot đọc lại tin gốc và ghi nhớ lại từ đầu.</p>
 ${body}`));
   };
 
@@ -371,13 +390,11 @@ ${body}`));
     const inEffect = name
       ? `<div class="card"><h2>Chỉ dẫn chung ${general ? "" : "(mặc định có sẵn) "}— luôn áp dụng cho bot này</h2><pre>${esc(general ?? DEFAULT_INSTRUCTIONS)}</pre></div>`
       : `<div class="card"><h2>Mặc định có sẵn — dùng khi ô trên để trống</h2><pre>${esc(DEFAULT_INSTRUCTIONS)}</pre></div>`;
-    return page("Chỉ dẫn", shell(`<p style="margin:0 0 8px"><a href="/admin">← Danh sách bot</a></p>
-<h1>${name ? `Chỉ dẫn riêng — ${esc(name)}` : "Chỉ dẫn chung cho mọi bot"}</h1>
-${notice(msg)}<p class="muted">Chỉ dẫn cho bot biết cách trả lời khi được hỏi trong group (vai trò, giọng văn, việc cần chú ý). ${name ? "Nội dung ở đây được thêm vào sau chỉ dẫn chung: bot vẫn theo chỉ dẫn chung, chỗ nào mâu thuẫn thì chỉ dẫn chung thắng. Để trống thì bot chỉ dùng chỉ dẫn chung." : "Áp dụng cho mọi bot; chỉ dẫn riêng của từng bot chỉ bổ sung thêm."} Tin nhắn trong group không thay đổi được chỉ dẫn này. Không ghi mật khẩu hay token vào đây.</p>
+    return page("Chỉ dẫn", shell(`${name ? botHead(esc(name), "instructions", msg) : `<h1>Chỉ dẫn chung cho mọi bot</h1>\n${notice(msg)}`}<p class="muted">Chỉ dẫn cho bot biết cách trả lời khi được hỏi trong group (vai trò, giọng văn, việc cần chú ý). ${name ? "Nội dung ở đây được thêm vào sau chỉ dẫn chung: bot vẫn theo chỉ dẫn chung, chỗ nào mâu thuẫn thì chỉ dẫn chung thắng. Để trống thì bot chỉ dùng chỉ dẫn chung." : "Áp dụng cho mọi bot; chỉ dẫn riêng của từng bot chỉ bổ sung thêm."} Tin nhắn trong group không thay đổi được chỉ dẫn này. Không ghi mật khẩu hay token vào đây.</p>
 <div class="card"><form method="post" action="${name ? `/admin/tenants/${esc(name)}/instructions` : "/admin/instructions"}" class="stack">
 <textarea name="instructions" maxlength="${MAX_INSTRUCTIONS}" aria-label="Chỉ dẫn">${esc(readInstructions(instructionsFile(name)) ?? "")}</textarea>
 <div><button class="primary">Lưu</button></div></form></div>
-${inEffect}`));
+${inEffect}`, name ? "bots" : "general"));
   };
 
   async function post(req, res, p) {
@@ -432,7 +449,7 @@ ${inEffect}`));
       const dbPath = path.join(dataDir, name, "messages.sqlite");
       let ok;
       try {
-        ok = t[2] === "access/default" ? saveDefault(dbPath, form.getAll("user_id")) : saveGroup(dbPath, form.get("group_id") ?? "", form.getAll("user_id"));
+        ok = t[2] === "access/default" ? saveDefault(dbPath, form.getAll("user_id")) : saveGroup(dbPath, form.get("group_id") ?? "", form.getAll("user_id"), form.get("images") === "1");
       } catch (e) {
         console.error(describeError(e));
         ok = false;

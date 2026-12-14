@@ -1,5 +1,5 @@
 // The admin process's only access to a bot's messages.sqlite. The bot owns the schema (openStore): this file never creates the
-// file or a table, only SELECTs from messages/groups/permissions, INSERTs/DELETEs in permissions and SELECTs/DELETEs in memos, one short connection per call.
+// file or a table, only SELECTs from messages/groups/permissions, INSERTs/DELETEs in permissions and image_groups, and SELECTs/DELETEs in memos, one short connection per call.
 import fs from "node:fs";
 import { pathToFileURL } from "node:url";
 import { DatabaseSync } from "node:sqlite";
@@ -38,7 +38,11 @@ export function readAccess(dbPath, { Database } = {}) {
     const people = db.prepare(newest("sender_id")).all().map((r) => ({ id: r.id, name: r.name, isDefault: allowed.has(`*\n${r.id}`) }));
     const groups = db.prepare(`SELECT m.group_id AS id, g.name AS name FROM (SELECT DISTINCT group_id FROM messages WHERE group_id IS NOT NULL) m
       LEFT JOIN groups g ON g.group_id = m.group_id ORDER BY g.name IS NULL, g.name, m.group_id`).all()
-      .map((r) => ({ id: r.id, name: r.name, members: [] }));
+      .map((r) => ({ id: r.id, name: r.name, members: [], images: false }));
+    try { // a store from before image_groups existed: every group is off
+      const on = new Set(db.prepare("SELECT group_id FROM image_groups").all().map((r) => r.group_id));
+      for (const g of groups) g.images = on.has(g.id);
+    } catch { /* off */ }
     const byId = new Map(groups.map((g) => [g.id, g]));
     for (const r of db.prepare(newest("group_id, sender_id")).all()) {
       byId.get(r.group_id)?.members.push({ id: r.id, name: r.name, allowed: allowed.has(`${r.group_id}\n${r.id}`) });
@@ -52,7 +56,8 @@ export function readAccess(dbPath, { Database } = {}) {
 
 // Replaces every permission row of groupKey ('*' = default askers) with userIds.
 // Refuses, writing nothing, unless the group is in messages and every id is a sender there (any group for '*').
-function replace(dbPath, groupKey, userIds) {
+// images (a boolean, groups only): whether the group's photos may be read on request; undefined leaves it as it is.
+function replace(dbPath, groupKey, userIds, images) {
   if (userIds.length > MAX_IDS) return false;
   const db = open(dbPath, false);
   if (!db) return false;
@@ -70,6 +75,10 @@ function replace(dbPath, groupKey, userIds) {
       db.prepare("DELETE FROM permissions WHERE group_id = ?").run(groupKey);
       const insert = db.prepare("INSERT INTO permissions (user_id, group_id) VALUES (?, ?)");
       for (const id of ids) insert.run(id, groupKey);
+      if (images !== undefined) {
+        db.prepare("DELETE FROM image_groups WHERE group_id = ?").run(groupKey);
+        if (images) db.prepare("INSERT INTO image_groups (group_id) VALUES (?)").run(groupKey);
+      }
       db.exec("COMMIT");
       return true;
     } finally {
@@ -104,4 +113,4 @@ export function clearMemos(dbPath, groupId) {
 
 export const saveDefault = (dbPath, userIds) => replace(dbPath, "*", userIds);
 
-export const saveGroup = (dbPath, groupId, userIds) => groupId !== "*" && replace(dbPath, groupId, userIds);
+export const saveGroup = (dbPath, groupId, userIds, images) => groupId !== "*" && replace(dbPath, groupId, userIds, images);

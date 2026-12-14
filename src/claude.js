@@ -16,7 +16,8 @@ export function credentialKind(value) {
 const fail = (code, text) => Object.assign(new Error(text), { code });
 const KEEP = ["PATH", "HOME", "TMPDIR", "PREFIX", "LD_PRELOAD", "LANG"];
 
-export function askClaudeCode({ bin = "claude", token, configDir, model, input, timeoutMs = 60000, spawn = nodeSpawn, env = process.env }) {
+// image ({ data: Buffer, mediaType }) goes in on stdin as one stream-json user message, so the model sees it with every tool still off.
+export function askClaudeCode({ bin = "claude", token, configDir, model, input, image, timeoutMs = 60000, spawn = nodeSpawn, env = process.env }) {
   return new Promise((resolve, reject) => {
     let cwd;
     let timer;
@@ -34,7 +35,7 @@ export function askClaudeCode({ bin = "claude", token, configDir, model, input, 
       for (const k of KEEP) if (env[k] != null) childEnv[k] = env[k];
       childEnv.CLAUDE_CODE_OAUTH_TOKEN = token;
       childEnv.CLAUDE_CONFIG_DIR = configDir;
-      const child = spawn(bin, ["-p", ...(model ? ["--model", model] : []), "--tools", "", "--no-session-persistence"], { cwd, env: childEnv, shell: false, stdio: ["pipe", "pipe", "pipe"] });
+      const child = spawn(bin, ["-p", ...(model ? ["--model", model] : []), "--tools", "", "--no-session-persistence", ...(image ? ["--input-format", "stream-json", "--output-format", "stream-json", "--verbose"] : [])], { cwd, env: childEnv, shell: false, stdio: ["pipe", "pipe", "pipe"] });
       let out = "";
       let exited = false;
       child.on("exit", () => (exited = true));
@@ -43,13 +44,25 @@ export function askClaudeCode({ bin = "claude", token, configDir, model, input, 
       child.stderr.on("data", () => {}); // drained, never read
       child.stdin.on("error", () => {}); // EPIPE if the child dies early; the exit path reports it
       child.on("error", (e) => finish(e?.code === "ENOENT" ? fail("NOT_INSTALLED", "Claude Code chưa được cài") : fail("REJECTED", "Claude Code bị từ chối")));
-      child.on("close", (code) => finish(code === 0 ? null : fail("REJECTED", "Claude Code bị từ chối"), out.trim()));
+      child.on("close", (code) => {
+        if (code !== 0) return finish(fail("REJECTED", "Claude Code bị từ chối"));
+        if (!image) return finish(null, out.trim());
+        let result;
+        for (const line of out.split("\n")) {
+          try { const j = JSON.parse(line); if (j?.type === "result") result = j; } catch { /* not a JSON line */ }
+        }
+        if (!result || result.is_error || typeof result.result !== "string") return finish(fail("FAILED", "Không gọi được Claude"));
+        finish(null, result.result.trim());
+      });
       timer = setTimeout(() => {
         try { child.kill(); } catch {}
         setTimeout(() => { if (!exited) try { child.kill("SIGKILL"); } catch {} }, 2000).unref?.();
         finish(fail("TIMEOUT", "Claude Code không phản hồi kịp"));
       }, timeoutMs);
-      child.stdin.end(input);
+      child.stdin.end(image ? JSON.stringify({ type: "user", message: { role: "user", content: [
+        { type: "image", source: { type: "base64", media_type: image.mediaType, data: image.data.toString("base64") } },
+        { type: "text", text: input },
+      ] } }) + "\n" : input);
     } catch {
       finish(fail("REJECTED", "Claude Code bị từ chối"));
     }
@@ -77,7 +90,7 @@ export async function askClaude(opts) {
   }
 }
 
-async function askClaudeInner({ envPath, configDir, adminEnvPath, system, input, maxTokens = 1024, timeoutMs = 120000, deps = {} }) {
+async function askClaudeInner({ envPath, configDir, adminEnvPath, system, input, image, maxTokens = 1024, timeoutMs = 120000, deps = {} }) {
   const readEnv = deps.readEnvFile ?? readEnvFileDefault;
   const env = readEnv(envPath);
   const token = env.CLAUDE_CODE_OAUTH_TOKEN?.trim();
@@ -87,7 +100,7 @@ async function askClaudeInner({ envPath, configDir, adminEnvPath, system, input,
     const bin = readEnv(adminEnvPath).CLAUDE_BIN?.trim() || "claude";
     fs.mkdirSync(configDir, { recursive: true, mode: 0o700 });
     try {
-      answer = await (deps.askClaudeCode ?? askClaudeCode)({ bin, token, configDir, model: "sonnet", input: system + "\n\n" + input, timeoutMs });
+      answer = await (deps.askClaudeCode ?? askClaudeCode)({ bin, token, configDir, model: "sonnet", input: system + "\n\n" + input, image, timeoutMs });
     } catch (e) {
       if (e?.code === "REJECTED" || e?.code === "TIMEOUT" || e?.code === "NOT_INSTALLED") throw e; // fixed text, set by askClaudeCode
       throw fail("FAILED", "Không gọi được Claude");
@@ -95,7 +108,7 @@ async function askClaudeInner({ envPath, configDir, adminEnvPath, system, input,
   } else if (apiKey) {
     try {
       const res = await (deps.makeClient ?? makeClientDefault)(apiKey, timeoutMs).messages.create({
-        model: "claude-haiku-5-5", max_tokens: maxTokens, system, messages: [{ role: "user", content: input }],
+        model: "claude-haiku-5-5", max_tokens: maxTokens, system, messages: [{ role: "user", content: image ? [{ type: "image", source: { type: "base64", media_type: image.mediaType, data: image.data.toString("base64") } }, { type: "text", text: input }] : input }],
       });
       answer = res.content.filter((b) => b.type === "text").map((b) => b.text).join("");
     } catch (e) {
