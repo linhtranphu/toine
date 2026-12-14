@@ -8,7 +8,7 @@ import { listTenants, addTenant, setClaudeCredential, removeTenant, pinAccount, 
 import { credentialKind } from "./claude.js";
 import { isPm2SafeName } from "./pm2.js";
 import { describeError } from "./describe-error.js";
-import { readAccess, saveDefault, saveGroup, clearMemos } from "./access-db.js";
+import { readAccess, saveDefault, saveGroup, readMemos, clearMemos } from "./access-db.js";
 import { STALE_MS } from "./alerts.js";
 import { ZALO_TOKEN_RE } from "./zalo-bot.js";
 import { readInstructions, writeInstructions, MAX_INSTRUCTIONS } from "./instructions.js";
@@ -60,7 +60,7 @@ const MESSAGES = {
   "zalobot-network": "Không kết nối được tới Zalo để kiểm tra token. Token chưa được lưu, hãy thử lại.",
   "instructions-saved": "Đã lưu chỉ dẫn. Bot dùng chỉ dẫn mới từ câu hỏi kế tiếp.",
   "instructions-failed": "Không lưu được chỉ dẫn (tối đa 4000 ký tự).",
-  "memo-cleared": "Đã xóa ghi nhớ. Ở câu hỏi kế tiếp bot đọc lại tin gốc 7 ngày gần nhất.",
+  "memo-cleared": "Đã xóa ghi nhớ. Ở câu hỏi kế tiếp trong group đó, bot đọc lại tin gốc (150.000 ký tự mới nhất).",
   "memo-failed": "Không xóa được ghi nhớ (bot chưa có dữ liệu, hoặc chưa khởi động lại sau khi cập nhật).",
   "access-saved": "Đã lưu quyền hỏi.",
   "access-failed": "Không lưu được quyền hỏi.",
@@ -284,7 +284,7 @@ export function createAdminServer({ dataDir, publicUrl, auth, sessions, checkCre
 <div class="row"><form method="post" action="${action("qr")}"><button>Tạo link QR</button></form>${restart}
 ${alertsEnabled() ? `<form method="post" action="${action("alertcode")}"><button>Tạo mã cảnh báo</button></form>` : ""}
 ${alertsEnabled() && t.alert.chatId ? `<form method="post" action="${action("alerttoggle")}"><input type="hidden" name="off" value="${t.alert.off ? "0" : "1"}"><button>${t.alert.off ? "Bật cảnh báo" : "Tắt cảnh báo"}</button></form>` : ""}
-<a href="${action("access")}">Quyền hỏi</a> <a href="${action("instructions")}">Chỉ dẫn${readInstructions(path.join(dataDir, t.name, "instructions.txt")) ? " (riêng)" : ""}</a></div>
+<a href="${action("access")}">Quyền hỏi</a> <a href="${action("memos")}">Ghi nhớ</a> <a href="${action("instructions")}">Chỉ dẫn${readInstructions(path.join(dataDir, t.name, "instructions.txt")) ? " (riêng)" : ""}</a></div>
 <form method="post" action="${action("delete")}" class="row"><input type="text" name="confirm" placeholder="gõ tên bot để xóa" aria-label="Gõ tên bot để xóa" required autocomplete="off"> <button class="danger">Xóa bot</button></form></div></td></tr>`;
   };
 
@@ -346,6 +346,24 @@ ${list(data.people.map((p) => box(p, p.isDefault)))}
 ${groups}`));
   };
 
+  const memoTime = new Intl.DateTimeFormat("vi-VN", { timeZone: "Asia/Ho_Chi_Minh", dateStyle: "short", timeStyle: "short" });
+  // Lists which groups have a memo, never its text: this page shows no message content.
+  const memosPage = (name, msg) => {
+    const n = esc(name);
+    const memos = readMemos(path.join(dataDir, name, "messages.sqlite"));
+    const forget = (id, label) => `<form method="post" action="/admin/tenants/${n}/forget">${id ? `<input type="hidden" name="group_id" value="${esc(id)}">` : ""}<button>${label}</button></form>`;
+    const body = !memos ? `<div class="card"><p class="muted" style="margin:0">Bot này chưa có dữ liệu ghi nhớ. Hãy khởi động (lại) bot rồi quay lại.</p></div>`
+      : !memos.length ? `<div class="card"><p class="muted" style="margin:0">Chưa có bản ghi nhớ nào. Bản đầu tiên của một group được tạo sau một câu hỏi trong group đó, khi tin gốc của group đã vượt 150.000 ký tự.</p></div>`
+      : `${memos.map((m) => `<div class="card"><h2>${esc(m.name?.trim() ? m.name : m.id)}</h2>
+<p class="muted">Đã ghi nhớ tới ${esc(memoTime.format(m.uptoTs))} · ${m.chars} ký tự</p>
+${forget(m.id, "Xóa ghi nhớ của group này")}</div>`).join("\n")}
+${memos.length > 1 ? `<div class="card">${forget(null, "Xóa ghi nhớ của mọi group")}</div>` : ""}`;
+    return page("Ghi nhớ", shell(`<p style="margin:0 0 8px"><a href="/admin">← Danh sách bot</a></p>
+<h1>Ghi nhớ — ${n}</h1>
+${notice(msg)}<p class="muted">Bot gửi tin gốc của group cho Claude ở mỗi câu hỏi. Khi phần tin chưa ghi nhớ của một group vượt 150.000 ký tự, bot tóm các tin cũ hơn 3 ngày thành một bản ghi nhớ và từ đó không gửi lại các tin ấy nữa; group ít tin thì không bị tóm tắt. Nội dung bản ghi nhớ không hiện ở đây. Nếu bot nhắc việc đã xong hoặc nhớ sai, hãy xóa bản ghi nhớ của group đó: bot đọc lại tin gốc và ghi nhớ lại từ đầu.</p>
+${body}`));
+  };
+
   // name null: the general instructions. The saved text is the operator's own; it is escaped like every other value.
   const instructionsFile = (name) => (name ? path.join(dataDir, name, "instructions.txt") : path.join(dataDir, "instructions.txt"));
   const instructionsPage = (name, msg) => {
@@ -359,8 +377,6 @@ ${notice(msg)}<p class="muted">Chỉ dẫn cho bot biết cách trả lời khi 
 <div class="card"><form method="post" action="${name ? `/admin/tenants/${esc(name)}/instructions` : "/admin/instructions"}" class="stack">
 <textarea name="instructions" maxlength="${MAX_INSTRUCTIONS}" aria-label="Chỉ dẫn">${esc(readInstructions(instructionsFile(name)) ?? "")}</textarea>
 <div><button class="primary">Lưu</button></div></form></div>
-${name ? `<div class="card"><h2>Ghi nhớ tin cũ</h2><p class="muted">Tin cũ hơn 3 ngày được bot tóm lại thành một bản ghi nhớ cho mỗi group, để không gửi lại tin gốc cho Claude ở mỗi câu hỏi. Nếu bot nhắc việc đã xong hoặc nhớ sai, hãy xóa ghi nhớ: bot đọc lại tin gốc 7 ngày gần nhất và ghi nhớ lại từ đầu.</p>
-<form method="post" action="/admin/tenants/${esc(name)}/forget"><button>Xóa ghi nhớ</button></form></div>` : ""}
 ${inEffect}`));
   };
 
@@ -475,7 +491,7 @@ ${inEffect}`));
       return redirect(res, "link-rotated");
     }
     if (t[2] === "forget") {
-      return send(res, 303, { Location: `/admin/tenants/${name}/instructions?msg=${clearMemos(path.join(dataDir, name, "messages.sqlite")) ? "memo-cleared" : "memo-failed"}` });
+      return send(res, 303, { Location: `/admin/tenants/${name}/memos?msg=${clearMemos(path.join(dataDir, name, "messages.sqlite"), form.get("group_id")) ? "memo-cleared" : "memo-failed"}` });
     }
     if (t[2] === "alerttoggle") {
       const off = field("off") === "1"; // the form says which state it asks for, so a stale page or a double click cannot flip it back
@@ -563,12 +579,12 @@ ${inEffect}`));
       if (ins[1] !== undefined && !name) return send(res, 404);
       return send(res, 200, HTML, instructionsPage(name, new URLSearchParams(query).get("msg")));
     }
-    const a = /^\/admin\/tenants\/([^/]+)\/access$/.exec(p);
+    const a = /^\/admin\/tenants\/([^/]+)\/(access|memos)$/.exec(p);
     if (a) {
       if (!auth.check(sidOf(req))) return redirect(res); // before the tenant lookup: anonymous callers must not learn which bots exist
       const name = tenantFrom(a[1]);
       if (!name) return send(res, 404);
-      return send(res, 200, HTML, accessPage(name, new URLSearchParams(query).get("msg")));
+      return send(res, 200, HTML, (a[2] === "memos" ? memosPage : accessPage)(name, new URLSearchParams(query).get("msg")));
     }
     // The bot's fixed link: starts (or rejoins) a login that only the pinned Zalo account can complete, then hands over to /q.
     const l = /^\/l\/([0-9a-f]{32})$/.exec(p);

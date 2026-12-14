@@ -1,5 +1,5 @@
 // The admin process's only access to a bot's messages.sqlite. The bot owns the schema (openStore): this file never creates the
-// file or a table, only SELECTs from messages/groups/permissions, INSERTs/DELETEs in permissions and empties memos, one short connection per call.
+// file or a table, only SELECTs from messages/groups/permissions, INSERTs/DELETEs in permissions and SELECTs/DELETEs in memos, one short connection per call.
 import fs from "node:fs";
 import { pathToFileURL } from "node:url";
 import { DatabaseSync } from "node:sqlite";
@@ -80,12 +80,26 @@ function replace(dbPath, groupKey, userIds) {
   }
 }
 
-// Drops what the bot remembers of older messages in every group; it starts again from the stored messages.
-// false when the bot has no store yet, or one from before memos existed.
-export function clearMemos(dbPath) {
+// Which groups have a memo of their older messages: [{ id, name, chars, uptoTs }] by group name, or null when the bot has no store yet
+// or one from before memos existed. Never the memo text: it summarises what members wrote, and the admin page shows no message content.
+export function readMemos(dbPath) {
+  const db = open(dbPath, true);
+  if (!db) return null;
+  try {
+    return db.prepare(`SELECT m.group_id AS id, g.name AS name, LENGTH(m.text) AS chars, m.upto_ts AS uptoTs FROM memos m
+      LEFT JOIN groups g ON g.group_id = m.group_id ORDER BY g.name IS NULL, g.name, m.group_id`).all().map((r) => ({ ...r }));
+  } catch { return null; } finally { db.close(); }
+}
+
+// Drops the memo of one group, or of every group without groupId; the bot starts again from the stored messages. false as readMemos is null.
+export function clearMemos(dbPath, groupId) {
   const db = open(dbPath, false);
   if (!db) return false;
-  try { db.exec("DELETE FROM memos"); return true; } catch { return false; } finally { db.close(); }
+  try {
+    if (groupId) db.prepare("DELETE FROM memos WHERE group_id = ?").run(groupId);
+    else db.exec("DELETE FROM memos");
+    return true;
+  } catch { return false; } finally { db.close(); }
 }
 
 export const saveDefault = (dbPath, userIds) => replace(dbPath, "*", userIds);

@@ -163,7 +163,7 @@ test("câu hỏi rỗng sau khi bỏ tag → câu mặc định", (t) => {
   assert.equal(asked(b), DEFAULT_Q);
 });
 
-test("ngữ cảnh: dòng đúng định giờ Việt Nam, chỉ group đang hỏi, tên và nội dung được làm sạch, đúng system", (t) => {
+test("ngữ cảnh: dòng đúng định giờ Việt Nam, tin cũ bao lâu cũng gửi khi còn vừa, chỉ group đang hỏi, tên và nội dung được làm sạch, đúng system", (t) => {
   const b = setup(t);
   b.allow("u1", "g1");
   const old = (id, extra) => question(id, { mentions: null, ...extra });
@@ -178,6 +178,7 @@ test("ngữ cảnh: dòng đúng định giờ Việt Nam, chỉ group đang h�
     "Tin nhắn của group, từ cũ đến mới:",
     "<<<TIN-NHAN MARK1>>>",
     "Thành viên đã từng nhắn: Chi D (ID1)",
+    "[2026-12-02 15:59] An (ID1): quá cũ",
     "[2026-12-02 16:00] An (ID1): vừa đủ 7 ngày",
     "[2026-12-09 14:59] Bình X Y (ID1): dòng 1 dòng 2  hết",
     "[2026-12-09 16:00] Chi D (ID1): @Bot giờ họp?",
@@ -283,7 +284,7 @@ test("nhắc việc: mỗi người một tin theo thứ tự, mỗi tin tag đ�
   const m = b.ask(question("1"));
   const input = b.asks[0].opts.input;
   assert.ok(input.includes("Thành viên đã từng nhắn: An (ID1), Bình (ID2), Bình Minh (ID3), Chi (ID4), Chi (ID5), Dũng (ID6)\n"), "không có chính bot");
-  assert.ok(input.includes("] Chi (ID4): x") && input.includes("] Chi (ID5): x") && !input.includes("] Dũng"));
+  assert.ok(input.includes("] Chi (ID4): x") && input.includes("] Chi (ID5): x") && input.includes("] Dũng (ID6): x"));
   b.asks[0].resolve("@ID1: họp 3 giờ\n---\n@ID3: làm slide\n ---- \n@ID5: việc z, phối hợp với @ID4 và @ID6.\n---\n@ID99: mã lạ @ID0\n---\n@Bình: chỉ có tên\n---\n@Chi: tên trùng\n---\nXong.");
   await flush();
   const third = "@Chi: việc z, phối hợp với Chi và Dũng.";
@@ -561,7 +562,7 @@ test("20000 tin trong group: consider trả về dưới 50 ms, cả đường t
   for (let i = 0; i < 20000; i++) ins.run(`o${i}`, NOW - 6 * 86400000 + i * 20000, `tin số ${i} `.repeat(3));
   b.db.exec("COMMIT");
   let input;
-  b.askClaude = async (o) => { input = o.input; return "ok"; };
+  b.askClaude = async (o) => { input ??= o.input; return "ok"; }; // the first call is the answer; a compaction follows
   const m = question("q");
   const row = b.save(m);
   const t0 = performance.now();
@@ -578,24 +579,25 @@ test("20000 tin trong group: consider trả về dưới 50 ms, cả đường t
   assert.doesNotMatch(input, /tin số 0 /);
 });
 
-test("ghi nhớ: tin cũ hơn 3 ngày được gộp một lần sau câu trả lời, câu sau chỉ gửi bản ghi nhớ và tin từ mốc đó; gộp lỗi → giữ nguyên, báo cố định", async (t) => {
+const DAY = 24 * 60 * MIN;
+const big = (b, tag, n, ts) => { for (let i = 0; i < n; i++) b.save(question(tag + i, { mentions: null, ts: ts + i, content: `${tag}${i} ` + "x".repeat(5000) })); };
+
+test("ghi nhớ: tin chưa ghi nhớ vượt 150.000 ký tự → sau câu trả lời gộp một lần các tin cũ hơn 3 ngày; câu sau chỉ gửi bản ghi nhớ và tin từ mốc đó; gộp lỗi → giữ nguyên, báo cố định", async (t) => {
   const b = setup(t);
   b.allow("u1", "g1");
-  const DAY = 24 * 60 * MIN;
-  const old = (id, ts, content) => b.save(question(id, { mentions: null, ts, content }));
-  old("o1", NOW - 5 * DAY, "việc cũ");
-  old("o2", NOW - 3 * DAY, "đúng 3 ngày");
-  old("o3", NOW - DAY, "việc mới");
+  big(b, "cu", 20, NOW - 5 * DAY);
+  big(b, "giua", 10, NOW - 3 * DAY - 9); // the last one is exactly 3 days old
+  big(b, "moi", 10, NOW - DAY);
   b.ask(question("q1", { content: "@Bot gì?" }));
-  assert.ok(b.asks[0].opts.input.includes("việc cũ") && !b.asks[0].opts.input.includes("Ghi nhớ"));
+  const first = b.asks[0].opts.input;
+  assert.ok(first.length <= 150000 + 300 && first.includes("moi0 ") && !first.includes("cu0 ") && !first.includes("Ghi nhớ"));
   b.asks[0].resolve("trả lời");
   await flush();
-  assert.equal(b.asks.length, 2, "one fold call after the answer");
+  assert.equal(b.asks.length, 2, "one compaction call after the answer");
   assert.equal(b.asks[1].opts.system, buildFoldSystem("MARK1"));
-  assert.equal(b.asks[1].opts.input, [
-    "<<<DU-LIEU MARK1>>>", "Bản ghi nhớ cũ:", "(chưa có)", "", "Tin nhắn mới, từ cũ đến mới:",
-    "[2026-12-04 16:00] An: việc cũ", "[2026-12-06 16:00] An: đúng 3 ngày", "<<<HET-DU-LIEU MARK1>>>",
-  ].join("\n"));
+  const fold = b.asks[1].opts.input;
+  assert.ok(fold.startsWith("<<<DU-LIEU MARK1>>>\nBản ghi nhớ cũ:\n(chưa có)\n\nTin nhắn mới, từ cũ đến mới:\n[2026-12-04 16:00] An: cu1 "), "the newest 150000 characters of what is compacted, without ID codes");
+  assert.ok(fold.includes("] An: giua9 ") && !fold.includes("moi0 ") && fold.endsWith("\n<<<HET-DU-LIEU MARK1>>>"));
   b.asks[1].reject(new Error("SECRET"));
   await flush();
   assert.equal(b.store.memo("g1"), null);
@@ -604,15 +606,31 @@ test("ghi nhớ: tin cũ hơn 3 ngày được gộp một lần sau câu trả 
   b.ask(question("q2", { content: "@Bot gì?" }));
   b.asks[2].resolve("trả lời");
   await flush();
-  b.asks[3].resolve("  - A làm X  ");
+  b.asks[3].resolve("  VIỆC CÒN MỞ\n- A làm X  ");
   await flush();
-  assert.deepEqual(b.store.memo("g1"), { text: "- A làm X", upto_ts: NOW - 3 * DAY });
+  assert.deepEqual(b.store.memo("g1"), { text: "VIỆC CÒN MỞ\n- A làm X", upto_ts: NOW - 3 * DAY });
 
   b.ask(question("q3", { content: "@Bot gì?" }));
   const input = b.asks[4].opts.input;
-  assert.ok(input.includes("Ghi nhớ về các tin cũ hơn (đến 2026-12-06 16:00):\n- A làm X\nCác tin từ sau đó:\n[2026-12-08 16:00] An (ID1): việc mới\n"));
-  assert.ok(!input.includes("việc cũ") && !input.includes("đúng 3 ngày"));
+  assert.ok(input.includes("Ghi nhớ về các tin cũ hơn (đến 2026-12-06 16:00):\nVIỆC CÒN MỞ\n- A làm X\nCác tin từ sau đó:\n[2026-12-08 16:00] An (ID1): moi0 "));
+  assert.ok(!input.includes("cu1 ") && !input.includes("giua9 "));
   b.asks[4].resolve("trả lời");
   await flush();
-  assert.equal(b.asks.length, 5, "nothing older than 4 days is left to fold");
+  assert.equal(b.asks.length, 5, "what is left fits: no compaction");
+});
+
+test("ghi nhớ: riêng 3 ngày gần nhất đã vượt 150.000 ký tự → chỉ gộp phần không gửi được, phần còn lại vẫn là tin gốc", async (t) => {
+  const b = setup(t);
+  b.allow("u1", "g1");
+  big(b, "moi", 40, NOW - DAY);
+  b.ask(question("q1", { content: "@Bot gì?" }));
+  const sentFrom = Number(/moi(\d+) /.exec(b.asks[0].opts.input)[1]);
+  assert.ok(sentFrom > 0 && sentFrom < 40);
+  b.asks[0].resolve("trả lời");
+  await flush();
+  const fold = b.asks[1].opts.input;
+  assert.ok(fold.includes("] An: moi0 ") && fold.includes(`] An: moi${sentFrom - 1} `) && !fold.includes(`moi${sentFrom} `));
+  b.asks[1].resolve("- nhớ");
+  await flush();
+  assert.equal(b.store.memo("g1").upto_ts, NOW - DAY + sentFrom - 1);
 });

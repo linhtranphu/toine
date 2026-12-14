@@ -1126,22 +1126,35 @@ test("webhook Zalo: đúng secret → 200 và sự kiện tới bộ cảnh báo
   assert.equal((await fetch(`http://127.0.0.1:${off.port}/zalo/webhook`, { method: "POST", headers: { "x-bot-api-secret-token": SECRET }, body: "{}" })).status, 404);
 });
 
-test("xóa ghi nhớ: nút ở trang chỉ dẫn riêng; xóa bản ghi nhớ của mọi group, giữ tin nhắn; chưa có dữ liệu → báo lỗi; chưa đăng nhập → không xóa", async (t) => {
+test("trang ghi nhớ: link ở dòng của bot; hiện tên group và mốc, không hiện nội dung; xóa riêng một group hoặc mọi group, giữ tin nhắn; chưa có dữ liệu → báo lỗi; chưa đăng nhập → không xem, không xóa", async (t) => {
   const s = await setup(t);
   const cookie = await s.login();
   addTenant(s.dataDir, "lan");
-  assert.ok((await s.call("GET", "/admin/tenants/lan/instructions", { cookie })).text.includes('action="/admin/tenants/lan/forget"'));
-  assert.ok(!(await s.call("GET", "/admin/instructions", { cookie })).text.includes("forget"));
-  assert.equal((await s.call("POST", "/admin/tenants/lan/forget", { cookie, form: "" })).location, "/admin/tenants/lan/instructions?msg=memo-failed");
+  const memos = "/admin/tenants/lan/memos";
+  const view = async (q = "") => (await s.call("GET", memos + q, { cookie })).text;
+  assert.ok((await s.dashboard(cookie)).includes(`href="${memos}">Ghi nhớ</a>`));
+  assert.equal((await s.call("GET", memos)).location, "/admin");
+  assert.equal((await s.call("GET", "/admin/tenants/nobody/memos", { cookie })).status, 404);
+  assert.ok((await view()).includes("chưa có dữ liệu ghi nhớ"));
+  assert.equal((await s.call("POST", "/admin/tenants/lan/forget", { cookie, form: "" })).location, memos + "?msg=memo-failed");
   const file = path.join(s.dataDir, "lan", "messages.sqlite");
   const store = openStore(file);
   store.save({ group_id: "g1", msg_id: "1", sender_id: "u1", sender_name: "An", ts: 1, type: "webchat", text: "x", raw: "{}" }, "live");
-  store.setMemo("g1", "- nhớ", 1);
+  assert.ok((await view()).includes("Chưa có bản ghi nhớ nào"));
+  store.setGroupName("g1", "Nhóm <A>", 1);
+  store.setMemo("g1", "- nhớ <b>1</b>", Date.UTC(2026, 11, 6, 9, 0));
   store.setMemo("g2", "- nhớ", 1);
+  store.setMemo("g3", "- nhớ", 1);
+  const page = await view();
+  assert.ok(page.includes("<h2>Nhóm &lt;A&gt;</h2>") && page.includes("<h2>g2</h2>") && !page.includes("nhớ &lt;b") && !page.includes("nhớ <b>"));
+  assert.match(page, /Đã ghi nhớ tới [^<]*6\/12\/26[^<]* · 14 ký tự/);
+  assert.ok(page.includes('name="group_id" value="g3"') && page.includes("Xóa ghi nhớ của mọi group"));
+  assert.equal((await s.call("POST", "/admin/tenants/lan/forget", { cookie, form: { group_id: "g3" } })).location, memos + "?msg=memo-cleared");
+  assert.deepEqual([store.memo("g3"), store.memo("g2")], [null, { text: "- nhớ", upto_ts: 1 }]);
   assert.equal((await s.call("POST", "/admin/tenants/lan/forget", { form: "" })).location, "/admin");
-  assert.deepEqual(store.memo("g1"), { text: "- nhớ", upto_ts: 1 });
-  assert.equal((await s.call("POST", "/admin/tenants/lan/forget", { cookie, form: "" })).location, "/admin/tenants/lan/instructions?msg=memo-cleared");
+  assert.notEqual(store.memo("g1"), null);
+  assert.equal((await s.call("POST", "/admin/tenants/lan/forget", { cookie, form: "" })).location, memos + "?msg=memo-cleared");
   assert.deepEqual([store.memo("g1"), store.memo("g2"), store.count()], [null, null, 1]);
   store.close();
-  assert.ok((await s.call("GET", "/admin/tenants/lan/instructions?msg=memo-cleared", { cookie })).text.includes("Đã xóa ghi nhớ"));
+  assert.ok((await view("?msg=memo-cleared")).includes("Đã xóa ghi nhớ"));
 });

@@ -78,7 +78,8 @@ export function openStore(dbPath) {
     setVerifiedTs(groupId, ts) { setVerified.run(groupId, ts); },
     count(groupId) { return (groupId === undefined ? countAll.get() : countGroup.get(groupId)).n; },
     canAsk(userId, groupId) { return allowed.get(userId, groupId) !== undefined; },
-    // 7000: a context line is at least 21 chars plus a newline, so 150000 chars never hold more than ~6800 lines
+    // 7000: a context line is at least 21 chars plus a newline, so 150000 chars never hold more than ~6800 lines.
+    // sinceTs 0 (a group without a memo) reads the newest 7000 whatever their age.
     recentTexts(groupId, sinceTs, limit = 7000) { return recent.all(groupId, sinceTs, limit).map((r) => ({ ...r })).reverse(); },
     // Everyone who ever wrote in the group, with their latest name: [{ sender_id, sender_name }], by id.
     senders(groupId) { return senders.all(groupId).map((r) => ({ sender_id: r.sender_id, sender_name: r.sender_name })); },
