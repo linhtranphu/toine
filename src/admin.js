@@ -6,8 +6,8 @@ import { Writable } from "node:stream";
 import { Zalo } from "zca-js";
 import { loadConfig } from "./config.js";
 import { qrLogin } from "./qr-login.js";
-import { hashPassword } from "./admin-auth.js";
-import { updateEnvFile } from "./env-file.js";
+import { hashPassword, USER_RE, DEFAULT_USER } from "./admin-auth.js";
+import { readEnvFile, updateEnvFile } from "./env-file.js";
 import { parseAdminArgs, loadAdminSettings, buildAdmin, adminEnvPath } from "./admin-app.js";
 import { startTunnel } from "./tunnel.js";
 
@@ -29,12 +29,19 @@ function askHidden(question) {
 
 async function setPassword() {
   if (!process.stdin.isTTY) throw new Error("cần chạy trong terminal để nhập mật khẩu");
+  const current = readEnvFile(adminEnvPath(dataDir)).ADMIN_USER?.trim() || DEFAULT_USER;
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  const typed = await new Promise((resolve) => { rl.once("close", () => resolve(null)); rl.question(`Tên đăng nhập (Enter để giữ "${current}"): `, resolve); });
+  rl.close();
+  if (typed === null) throw new Error("đã hủy");
+  const user = typed.trim() || current;
+  if (!USER_RE.test(user)) throw new Error("tên đăng nhập phải có 3-64 ký tự, chỉ gồm chữ không dấu, số và . _ @ -");
   const first = await askHidden("Mật khẩu admin (ít nhất 12 ký tự): ");
   const second = first === null ? null : await askHidden("Nhập lại mật khẩu: ");
   if (first === null || second === null) throw new Error("đã hủy");
   if (first !== second) throw new Error("hai lần nhập không khớp");
-  updateEnvFile(adminEnvPath(dataDir), { ADMIN_PASSWORD_HASH: hashPassword(first) });
-  console.log("đã đặt mật khẩu admin");
+  updateEnvFile(adminEnvPath(dataDir), { ADMIN_USER: user, ADMIN_PASSWORD_HASH: hashPassword(first) });
+  console.log(`đã đặt tên đăng nhập "${user}" và mật khẩu admin`);
 }
 
 let args;

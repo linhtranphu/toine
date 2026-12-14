@@ -1,9 +1,12 @@
-import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 
 const MIN_LENGTH = 12;
 const SESSION_MS = 12 * 60 * 60_000;
 const LOCK_MS = 15 * 60_000;
 const MAX_FAILS = 5;
+export const USER_RE = /^[A-Za-z0-9._@-]{3,64}$/; // a subset of what admin.env can hold
+export const DEFAULT_USER = "admin";
+const digest = (s) => createHash("sha256").update(String(s)).digest(); // equal lengths for timingSafeEqual
 
 export function hashPassword(password) {
   if (typeof password !== "string" || password.length < MIN_LENGTH) {
@@ -21,15 +24,17 @@ export function verifyPassword(password, stored) {
   return timingSafeEqual(scryptSync(password, Buffer.from(m[1], "hex"), 64), expected);
 }
 
-export function createAuth({ passwordHash, now = Date.now }) {
+export function createAuth({ user = DEFAULT_USER, passwordHash, now = Date.now }) {
   const sessions = new Map(); // sessionId -> expiry (ms)
   let fails = 0;
   let lockedUntil = 0;
 
   return {
-    login(password) {
+    login(name, password) {
       if (now() < lockedUntil) return { ok: false, locked: true };
-      if (verifyPassword(password, passwordHash)) {
+      // both checks always run, so the time taken does not tell which of the two was wrong
+      const nameOk = timingSafeEqual(digest(name), digest(user));
+      if (verifyPassword(password, passwordHash) && nameOk) {
         fails = 0;
         const sessionId = randomBytes(32).toString("hex");
         sessions.set(sessionId, now() + SESSION_MS);

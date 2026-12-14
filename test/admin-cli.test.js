@@ -81,7 +81,7 @@ test("buildAdmin kiểu --local: nghe cổng ngẫu nhiên, publicUrl điền sa
   const origin = `http://127.0.0.1:${server.address().port}`;
   settings.publicUrl = origin;
   const login = (password) => fetch(`${origin}/admin/login`, {
-    method: "POST", redirect: "manual", headers: { origin, "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ password }),
+    method: "POST", redirect: "manual", headers: { origin, "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ user: "admin", password }),
   });
   const bad = await login("sai-mat-khau-ne");
   assert.match(bad.headers.get("location"), /msg=bad-login/);
@@ -132,7 +132,7 @@ test("buildAdmin: token bot Zalo lưu từ trang admin ghi vào admin.env và th
   alerts.start(); // no token yet: nothing to start
   assert.equal(made.length, 0);
   const post = (p, body, cookie) => fetch(origin + p, { method: "POST", redirect: "manual", headers: { origin, "content-type": "application/x-www-form-urlencoded", ...(cookie ? { cookie } : {}) }, body: new URLSearchParams(body) });
-  const cookie = (await post("/admin/login", { password: PW })).headers.get("set-cookie").split(";")[0];
+  const cookie = (await post("/admin/login", { user: "admin", password: PW })).headers.get("set-cookie").split(";")[0];
   const secrets = [];
   for (const token of ["111:aaa", "222:bbb"]) {
     assert.match((await post("/admin/zalobot", { token }, cookie)).headers.get("location"), /msg=zalobot-saved/);
@@ -145,4 +145,14 @@ test("buildAdmin: token bot Zalo lưu từ trang admin ghi vào admin.env và th
   assert.deepEqual(made.map((a) => [a.started, a.stopped]), [[1, 1], [1, 0]]);
   alerts.stop();
   assert.equal(made[1].stopped, 1);
+});
+
+test("loadAdminSettings: ADMIN_USER được đọc, thiếu thì là admin, sai dạng thì báo lỗi", (t) => {
+  const d = tmp(t);
+  write(d, { ADMIN_PASSWORD_HASH: FULL.ADMIN_PASSWORD_HASH });
+  assert.equal(loadAdminSettings(d, { local: true }).user, "admin");
+  write(d, { ADMIN_PASSWORD_HASH: FULL.ADMIN_PASSWORD_HASH, ADMIN_USER: "linh.quan-tri" });
+  assert.equal(loadAdminSettings(d, { local: true }).user, "linh.quan-tri");
+  write(d, { ADMIN_PASSWORD_HASH: FULL.ADMIN_PASSWORD_HASH, ADMIN_USER: "ab" });
+  assert.throws(() => loadAdminSettings(d, { local: true }), /ADMIN_USER.*--set-password/s);
 });

@@ -85,13 +85,13 @@ Trang web (sau Cloudflare Tunnel) để thêm đối tác, lưu thông tin Claud
 
    `DATA_DIR` phải nằm trên bộ nhớ riêng của Termux (ví dụ trong `$HOME`), không phải `/sdcard`: ở đó không đặt được quyền file, nên token và phiên Zalo sẽ đọc được bởi ứng dụng khác.
 
-3. Đặt mật khẩu (nhập hai lần, không hiện trên màn hình, ít nhất 12 ký tự; chỉ chạy trong terminal):
+3. Đặt tên đăng nhập và mật khẩu (lệnh hỏi tên trước, 3-64 ký tự gồm chữ không dấu, số và `. _ @ -`; rồi mật khẩu nhập hai lần, không hiện trên màn hình, ít nhất 12 ký tự; chỉ chạy trong terminal):
 
    ```sh
    npm run admin -- --set-password
    ```
 
-   Lệnh ghi `ADMIN_PASSWORD_HASH` (mã băm, không phải mật khẩu) vào `admin.env`. Chạy lại lệnh này để đổi mật khẩu, rồi chạy `pm2 restart admin` (mật khẩu mới chỉ có hiệu lực sau khi khởi động lại; việc này cũng đăng xuất mọi người và hủy các link QR đang dở).
+   Lệnh ghi `ADMIN_USER` và `ADMIN_PASSWORD_HASH` (mã băm, không phải mật khẩu) vào `admin.env`. Trang admin đòi đúng cả hai; `admin.env` chưa có `ADMIN_USER` thì tên đăng nhập là `admin`. Chạy lại lệnh này để đổi mật khẩu, rồi chạy `pm2 restart admin` (mật khẩu mới chỉ có hiệu lực sau khi khởi động lại; việc này cũng đăng xuất mọi người và hủy các link QR đang dở).
 
 ### Chạy
 

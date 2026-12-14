@@ -19,8 +19,8 @@ const MAX_WEBHOOK_BODY = 64 * 1024;
 const MAX_ACCESS_BODY = 64 * 1024; // the permission forms carry one field per ticked member
 const REASONS = ["máy chưa cài Claude Code", "quá 60 giây", "token bị từ chối", "key bị từ chối", "không kết nối được tới Claude API"];
 const MESSAGES = {
-  "bad-login": "Sai mật khẩu.",
-  locked: "Sai mật khẩu quá nhiều lần. Hãy thử lại sau 15 phút.",
+  "bad-login": "Sai tên đăng nhập hoặc mật khẩu.",
+  locked: "Đăng nhập sai quá nhiều lần. Hãy thử lại sau 15 phút.",
   added: "Đã thêm bot.",
   "add-failed": "Không thêm được bot. Tên chỉ gồm chữ, số, - và _ (tối đa 64 ký tự), không bắt đầu bằng -, không toàn số, không phải all/admin/default, chưa có bot trùng tên.",
   "bad-prefix": "Không nhận ra thông tin Claude: token Pro bắt đầu bằng sk-ant-oat, API key bắt đầu bằng sk-ant-api.",
@@ -232,7 +232,8 @@ const notice = (msg) => (Object.hasOwn(MESSAGES, msg) ? `<p id="msg" class="noti
 const loginPage = (msg) => page("Đăng nhập admin", `<div class="login"><div class="card">
 <h1>Toine · Quản trị bot</h1>
 ${notice(msg)}<form method="post" action="/admin/login" class="stack">
-<label>Mật khẩu <input type="password" name="password" autocomplete="current-password" required autofocus></label>
+<label>Tên đăng nhập <input name="user" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="64" required autofocus></label>
+<label>Mật khẩu <input type="password" name="password" autocomplete="current-password" required></label>
 <button class="primary">Đăng nhập</button></form></div></div>`);
 
 export function createAdminServer({ dataDir, publicUrl, auth, sessions, checkCredential, restartBot, removeBot, alertsEnabled = () => false, alertsProblem = () => null, zaloWebhook = () => null, saveZaloBotToken, claudeBin = "claude", now = Date.now }) {
@@ -411,7 +412,7 @@ ${inEffect}`, name ? "bots" : "general"));
     const field = (k) => (form.get(k) ?? "").trim();
 
     if (p === "/admin/login") {
-      const r = auth.login(form.get("password") ?? "");
+      const r = auth.login(form.get("user") ?? "", form.get("password") ?? "");
       if (r.ok) return redirect(res, null, { "Set-Cookie": `sid=${r.sessionId}; ${COOKIE}; Max-Age=43200` });
       return redirect(res, r.locked ? "locked" : "bad-login");
     }

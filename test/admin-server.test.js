@@ -85,7 +85,7 @@ async function setup(t, { check = async () => ({ ok: true }), restart = async ()
   });
 
   const login = async () => {
-    const res = await call("POST", "/admin/login", { form: { password: PW } });
+    const res = await call("POST", "/admin/login", { form: { user: "admin", password: PW } });
     assert.equal(res.status, 303);
     const sid = /^sid=([0-9a-f]+);/.exec(res.headers["set-cookie"][0])[1];
     seenSids.add(sid);
@@ -101,7 +101,7 @@ const snapshot = (dir) => fs.readdirSync(dir, { recursive: true }).sort().map((f
 }).join("\n");
 
 const POSTS = ["/admin/login", "/admin/logout", "/admin/tenants", "/admin/tenants/lan/claude", "/admin/tenants/lan/qr", "/admin/tenants/lan/confirm", "/admin/tenants/lan/restart", "/admin/tenants/lan/delete"];
-const FORMS = { password: PW, name: "moi", healthcheckUrl: HC, credential: PRO, decision: "save", confirm: "lan" };
+const FORMS = { user: "admin", password: PW, name: "moi", healthcheckUrl: HC, credential: PRO, decision: "save", confirm: "lan" };
 
 test("không có cookie hoặc cookie sai: GET /admin là form đăng nhập, /admin/state 401, mọi POST 303 về /admin và không đổi gì", async (t) => {
   const s = await setup(t);
@@ -111,6 +111,7 @@ test("không có cookie hoặc cookie sai: GET /admin là form đăng nhập, /a
     const page = await s.call("GET", "/admin", { cookie });
     assert.equal(page.status, 200);
     assert.match(page.text, /name="password"/);
+    assert.match(page.text, /name="user" autocomplete="username"/);
     assert.ok(!page.text.includes("Thêm bot"));
     const state = await s.call("GET", "/admin/state", { cookie });
     assert.equal(state.status, 401);
@@ -129,7 +130,7 @@ test("không có cookie hoặc cookie sai: GET /admin là form đăng nhập, /a
 
 test("đăng nhập đúng: cookie đủ 5 thuộc tính, 303 về /admin, vào được dashboard", async (t) => {
   const s = await setup(t);
-  const res = await s.call("POST", "/admin/login", { form: { password: PW } });
+  const res = await s.call("POST", "/admin/login", { form: { user: "admin", password: PW } });
   assert.equal(res.status, 303);
   assert.equal(res.location, "/admin");
   const [cookie] = res.headers["set-cookie"];
@@ -146,12 +147,12 @@ test("sai mật khẩu → bad-login; lần thứ 5 và 6 → locked, kể cả 
   const logged = [];
   t.mock.method(console, "error", (...a) => logged.push(a.join(" ")));
   for (let i = 1; i <= 4; i++) {
-    const res = await s.call("POST", "/admin/login", { form: { password: "sai-mat-khau-" + i } });
+    const res = await s.call("POST", "/admin/login", { form: { user: "admin", password: "sai-mat-khau-" + i } });
     assert.equal(res.location, "/admin?msg=bad-login");
     assert.equal(res.headers["set-cookie"], undefined);
   }
-  assert.equal((await s.call("POST", "/admin/login", { form: { password: "sai-5" } })).location, "/admin?msg=locked");
-  const sixth = await s.call("POST", "/admin/login", { form: { password: PW } });
+  assert.equal((await s.call("POST", "/admin/login", { form: { user: "admin", password: "sai-5" } })).location, "/admin?msg=locked");
+  const sixth = await s.call("POST", "/admin/login", { form: { user: "admin", password: PW } });
   assert.equal(sixth.location, "/admin?msg=locked");
   assert.equal(sixth.headers["set-cookie"], undefined);
   assert.match((await s.call("GET", "/admin?msg=locked")).text, /15 phút/);
@@ -189,7 +190,7 @@ test("POST thiếu Origin hoặc Origin lạ → 403 trên mọi route POST, k�
 
 test("Origin đúng PUBLIC_URL → POST được; Referrer-Policy same-origin trên /admin, no-referrer trên /q", async (t) => {
   const s = await setup(t);
-  const ok = await s.call("POST", "/admin/login", { origin: PUBLIC, form: { password: PW } });
+  const ok = await s.call("POST", "/admin/login", { origin: PUBLIC, form: { user: "admin", password: PW } });
   assert.equal(ok.status, 303);
   assert.equal(ok.headers["referrer-policy"], "same-origin");
   seenSids.add(/^sid=([0-9a-f]+);/.exec(ok.headers["set-cookie"][0])[1]);
@@ -498,7 +499,7 @@ test("percent-encoding hỏng: trong body → 400, trong đường dẫn → 404
   assert.equal((await s.call("POST", "/admin/tenants", { cookie, form: "name=a%ZZ&healthcheckUrl=x" })).status, 400);
   assert.equal((await s.call("POST", "/admin/tenants/%E0%A4%A/qr", { cookie, form: "" })).status, 404);
   assert.equal((await s.call("GET", "/q/%E0%A4%A")).status, 404);
-  assert.equal((await s.call("POST", "/admin/login", { form: JSON.stringify({ password: PW }), type: "application/json" })).status, 415);
+  assert.equal((await s.call("POST", "/admin/login", { form: JSON.stringify({ user: "admin", password: PW }), type: "application/json" })).status, 415);
   assert.equal((await s.call("POST", "/admin/tenants", { cookie, form: "name=x", type: "text/plain" })).status, 415);
   assert.equal(fs.readdirSync(s.dataDir).length, 1);
 });
@@ -524,7 +525,7 @@ test("msg lạ không hiện gì và không bị phản chiếu; msg đã biết
     assert.equal(page, plain, q);
     assert.ok(!page.includes("zzqq"));
   }
-  assert.match((await s.call("GET", "/admin?msg=bad-login")).text, /Sai mật khẩu/);
+  assert.match((await s.call("GET", "/admin?msg=bad-login")).text, /Sai tên đăng nhập hoặc mật khẩu/);
 });
 
 test("trang có CSP đủ chặt và script poll /admin/state", async (t) => {

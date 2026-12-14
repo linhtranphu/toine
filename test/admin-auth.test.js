@@ -12,7 +12,7 @@ function setup() {
   const auth = createAuth({ passwordHash: HASH, now: () => clock.t });
   return { clock, auth };
 }
-const fail = (auth, n) => { for (let i = 0; i < n; i++) auth.login("sai-mat-khau-xxx"); };
+const fail = (auth, n) => { for (let i = 0; i < n; i++) auth.login("admin", "sai-mat-khau-xxx"); };
 
 test("hash/verify round trip, wrong password, format", () => {
   assert.match(HASH, /^scrypt\$[0-9a-f]{32}\$[0-9a-f]{128}$/);
@@ -39,7 +39,7 @@ test("two hashes of the same password differ", () => {
 
 test("login success gives a session that check accepts", () => {
   const { auth } = setup();
-  const r = auth.login(PW);
+  const r = auth.login("admin", PW);
   assert.equal(r.ok, true);
   assert.match(r.sessionId, /^[0-9a-f]{64}$/);
   assert.equal(auth.check(r.sessionId), true);
@@ -52,7 +52,7 @@ test("check is false for unknown, empty and non-string ids", () => {
 
 test("session expires after 12 hours", () => {
   const { auth, clock } = setup();
-  const { sessionId } = auth.login(PW);
+  const { sessionId } = auth.login("admin", PW);
   clock.t += 12 * HOUR - 1;
   assert.equal(auth.check(sessionId), true);
   clock.t += 1;
@@ -63,7 +63,7 @@ test("session expires after 12 hours", () => {
 
 test("logout invalidates the session", () => {
   const { auth } = setup();
-  const { sessionId } = auth.login(PW);
+  const { sessionId } = auth.login("admin", PW);
   auth.logout(sessionId);
   assert.equal(auth.check(sessionId), false);
   assert.doesNotThrow(() => auth.logout("unknown"));
@@ -71,28 +71,28 @@ test("logout invalidates the session", () => {
 
 test("a wrong password is not locked on the first failures", () => {
   const { auth } = setup();
-  assert.deepEqual(auth.login("sai-mat-khau-xxx"), { ok: false, locked: false });
+  assert.deepEqual(auth.login("admin", "sai-mat-khau-xxx"), { ok: false, locked: false });
 });
 
 test("4 failures then success resets the counter", () => {
   const { auth } = setup();
   fail(auth, 4);
-  assert.equal(auth.login(PW).ok, true);
+  assert.equal(auth.login("admin", PW).ok, true);
   fail(auth, 4);
-  assert.equal(auth.login(PW).ok, true);
+  assert.equal(auth.login("admin", PW).ok, true);
 });
 
 test("5 failures lock for 15 minutes; correct password refused while locked", (t) => {
   const err = t.mock.method(console, "error", () => {});
   const { auth, clock } = setup();
   fail(auth, 4);
-  assert.deepEqual(auth.login("sai-mat-khau-xxx"), { ok: false, locked: true });
-  assert.deepEqual(auth.login(PW), { ok: false, locked: true });
+  assert.deepEqual(auth.login("admin", "sai-mat-khau-xxx"), { ok: false, locked: true });
+  assert.deepEqual(auth.login("admin", PW), { ok: false, locked: true });
   assert.deepEqual(err.mock.calls.map((c) => c.arguments), [["đăng nhập admin bị khóa 15 phút sau 5 lần sai"]]);
   clock.t += 15 * MIN - 1;
-  assert.deepEqual(auth.login(PW), { ok: false, locked: true });
+  assert.deepEqual(auth.login("admin", PW), { ok: false, locked: true });
   clock.t += 1;
-  assert.equal(auth.login(PW).ok, true);
+  assert.equal(auth.login("admin", PW).ok, true);
 });
 
 test("failures during the lock do not move its end; counter restarts from zero after", (t) => {
@@ -103,6 +103,15 @@ test("failures during the lock do not move its end; counter restarts from zero a
   fail(auth, 3); // refused attempts must not extend the lock
   clock.t += 5 * MIN;
   fail(auth, 4); // lock is over: 4 fresh failures, not locked yet
-  assert.equal(auth.login(PW).ok, true);
+  assert.equal(auth.login("admin", PW).ok, true);
   assert.equal(err.mock.callCount(), 1, "one line per lock, not per refused attempt");
+});
+
+test("a wrong login name fails even with the right password, and counts toward the lock", () => {
+  const auth = createAuth({ user: "linh.quan-tri", passwordHash: HASH });
+  assert.deepEqual(auth.login("admin", PW), { ok: false, locked: false });
+  assert.deepEqual(auth.login("Linh.quan-tri", PW), { ok: false, locked: false });
+  assert.equal(auth.login("linh.quan-tri", PW).ok, true);
+  for (let i = 0; i < 4; i++) auth.login("ai-do", PW);
+  assert.deepEqual(auth.login("ai-do", PW), { ok: false, locked: true });
 });
