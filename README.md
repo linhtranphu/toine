@@ -223,7 +223,7 @@ Bot ghi nhịp sống vào `status.json` mỗi 5 phút khi đang kết nối và
 
 ## Giữ pin 40-80% (máy Sonim cắm sạc liên tục)
 
-`scripts/charge-cycle.sh` chạy trên điện thoại với quyền root: pin lên 80% thì ngắt sạc (dù vẫn cắm), tụt xuống 40% thì cho sạc lại. Quyền root lấy qua adb (bản Android `userdebug`), nên phải cài và chạy từ một máy tính có adb, điện thoại cắm USB:
+`scripts/charge-cycle.sh` chạy trên điện thoại với quyền root: pin lên 80% hoặc nóng tới 45°C thì ngừng nạp pin, và máy chạy thẳng từ nguồn USB (pin không nạp, không xả). Pin được nạp lại khi tụt xuống 40% (ví dụ sau khi mất điện) và đã nguội xuống 40°C. Quyền root lấy qua adb (bản Android `userdebug`), nên phải cài và chạy từ một máy tính có adb, điện thoại cắm USB:
 
 ```bash
 tr -d '\r' < scripts/charge-cycle.sh | adb shell 'cat > /data/local/tmp/charge-cycle.sh'
@@ -233,6 +233,6 @@ adb shell 'su 0 sh -c "setsid sh /data/local/tmp/charge-cycle.sh </dev/null >/de
 - **Chạy hai lệnh trên từ Git Bash, không phải PowerShell**: PowerShell làm mất dấu ngoặc kép bên trong, lệnh thứ hai khi đó không khởi động gì mà cũng không báo lỗi. Kiểm tra bằng dòng `started` mới trong nhật ký.
 - Rút/cắm lại USB không làm script dừng (script tự rời nhóm tiến trình của `adbd`, nhóm bị Android giết mỗi lần `adbd` khởi động lại).
 - **Sau mỗi lần điện thoại khởi động lại phải chạy lại lệnh thứ hai**: script không tự chạy lại, và máy sạc bình thường (lên 100%) cho tới khi chạy.
-- Đổi ngưỡng: thêm `HIGH=70 LOW=30` trước `setsid`. Chạy lại lệnh sẽ thay bản đang chạy.
+- Đổi ngưỡng: thêm `HIGH=70 LOW=30` (phần trăm pin) hoặc `HOT=42 COOL=38` (độ C) trước `setsid`. Chạy lại lệnh sẽ thay bản đang chạy.
 - Dừng: `adb shell 'su 0 sh -c "kill \$(cat /data/local/tmp/charge-cycle.pid)"'` (script bật sạc lại trước khi thoát).
 - Nhật ký (chỉ ghi lúc đổi trạng thái): `/data/local/tmp/charge-cycle.log`, đọc được từ Termux.
