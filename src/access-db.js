@@ -1,5 +1,5 @@
 // The admin process's only access to a bot's messages.sqlite. The bot owns the schema (openStore): this file never creates the
-// file or a table, only SELECTs from messages/groups/permissions and INSERTs/DELETEs in permissions, one short connection per call.
+// file or a table, only SELECTs from messages/groups/permissions, INSERTs/DELETEs in permissions and empties memos, one short connection per call.
 import fs from "node:fs";
 import { pathToFileURL } from "node:url";
 import { DatabaseSync } from "node:sqlite";
@@ -78,6 +78,14 @@ function replace(dbPath, groupKey, userIds) {
   } finally {
     db.close();
   }
+}
+
+// Drops what the bot remembers of older messages in every group; it starts again from the stored messages.
+// false when the bot has no store yet, or one from before memos existed.
+export function clearMemos(dbPath) {
+  const db = open(dbPath, false);
+  if (!db) return false;
+  try { db.exec("DELETE FROM memos"); return true; } catch { return false; } finally { db.close(); }
 }
 
 export const saveDefault = (dbPath, userIds) => replace(dbPath, "*", userIds);

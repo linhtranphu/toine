@@ -1125,3 +1125,23 @@ test("webhook Zalo: đúng secret → 200 và sự kiện tới bộ cảnh báo
   const off = await setup(t);
   assert.equal((await fetch(`http://127.0.0.1:${off.port}/zalo/webhook`, { method: "POST", headers: { "x-bot-api-secret-token": SECRET }, body: "{}" })).status, 404);
 });
+
+test("xóa ghi nhớ: nút ở trang chỉ dẫn riêng; xóa bản ghi nhớ của mọi group, giữ tin nhắn; chưa có dữ liệu → báo lỗi; chưa đăng nhập → không xóa", async (t) => {
+  const s = await setup(t);
+  const cookie = await s.login();
+  addTenant(s.dataDir, "lan");
+  assert.ok((await s.call("GET", "/admin/tenants/lan/instructions", { cookie })).text.includes('action="/admin/tenants/lan/forget"'));
+  assert.ok(!(await s.call("GET", "/admin/instructions", { cookie })).text.includes("forget"));
+  assert.equal((await s.call("POST", "/admin/tenants/lan/forget", { cookie, form: "" })).location, "/admin/tenants/lan/instructions?msg=memo-failed");
+  const file = path.join(s.dataDir, "lan", "messages.sqlite");
+  const store = openStore(file);
+  store.save({ group_id: "g1", msg_id: "1", sender_id: "u1", sender_name: "An", ts: 1, type: "webchat", text: "x", raw: "{}" }, "live");
+  store.setMemo("g1", "- nhớ", 1);
+  store.setMemo("g2", "- nhớ", 1);
+  assert.equal((await s.call("POST", "/admin/tenants/lan/forget", { form: "" })).location, "/admin");
+  assert.deepEqual(store.memo("g1"), { text: "- nhớ", upto_ts: 1 });
+  assert.equal((await s.call("POST", "/admin/tenants/lan/forget", { cookie, form: "" })).location, "/admin/tenants/lan/instructions?msg=memo-cleared");
+  assert.deepEqual([store.memo("g1"), store.memo("g2"), store.count()], [null, null, 1]);
+  store.close();
+  assert.ok((await s.call("GET", "/admin/tenants/lan/instructions?msg=memo-cleared", { cookie })).text.includes("Đã xóa ghi nhớ"));
+});

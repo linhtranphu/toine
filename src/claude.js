@@ -77,7 +77,7 @@ export async function askClaude(opts) {
   }
 }
 
-async function askClaudeInner({ envPath, configDir, adminEnvPath, system, input, timeoutMs = 120000, deps = {} }) {
+async function askClaudeInner({ envPath, configDir, adminEnvPath, system, input, maxTokens = 1024, timeoutMs = 120000, deps = {} }) {
   const readEnv = deps.readEnvFile ?? readEnvFileDefault;
   const env = readEnv(envPath);
   const token = env.CLAUDE_CODE_OAUTH_TOKEN?.trim();
@@ -95,7 +95,7 @@ async function askClaudeInner({ envPath, configDir, adminEnvPath, system, input,
   } else if (apiKey) {
     try {
       const res = await (deps.makeClient ?? makeClientDefault)(apiKey, timeoutMs).messages.create({
-        model: "claude-haiku-5-5", max_tokens: 1024, system, messages: [{ role: "user", content: input }],
+        model: "claude-haiku-5-5", max_tokens: maxTokens, system, messages: [{ role: "user", content: input }],
       });
       answer = res.content.filter((b) => b.type === "text").map((b) => b.text).join("");
     } catch (e) {

@@ -43,6 +43,7 @@ export function openStore(dbPath) {
     CREATE TABLE IF NOT EXISTS sync (group_id TEXT PRIMARY KEY, verified_ts INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS permissions (user_id TEXT NOT NULL, group_id TEXT NOT NULL, PRIMARY KEY (user_id, group_id));
     CREATE TABLE IF NOT EXISTS groups (group_id TEXT PRIMARY KEY, name TEXT, updated_ts INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS memos (group_id TEXT PRIMARY KEY, text TEXT NOT NULL, upto_ts INTEGER NOT NULL);
   `);
   const insert = db.prepare(`INSERT OR IGNORE INTO messages
     (group_id, msg_id, sender_id, sender_name, ts, type, text, raw, source)
@@ -63,6 +64,9 @@ export function openStore(dbPath) {
   const groupTs = db.prepare("SELECT updated_ts FROM groups WHERE group_id = ?");
   const upsertGroup = db.prepare(`INSERT INTO groups (group_id, name, updated_ts) VALUES (?, ?, ?)
     ON CONFLICT (group_id) DO UPDATE SET name = excluded.name, updated_ts = excluded.updated_ts`);
+  const getMemo = db.prepare("SELECT text, upto_ts FROM memos WHERE group_id = ?");
+  const putMemo = db.prepare(`INSERT INTO memos (group_id, text, upto_ts) VALUES (?, ?, ?)
+    ON CONFLICT (group_id) DO UPDATE SET text = excluded.text, upto_ts = excluded.upto_ts`);
 
   return {
     save(r, source) {
@@ -78,6 +82,9 @@ export function openStore(dbPath) {
     recentTexts(groupId, sinceTs, limit = 7000) { return recent.all(groupId, sinceTs, limit).map((r) => ({ ...r })).reverse(); },
     // Everyone who ever wrote in the group, with their latest name: [{ sender_id, sender_name }], by id.
     senders(groupId) { return senders.all(groupId).map((r) => ({ sender_id: r.sender_id, sender_name: r.sender_name })); },
+    // What the bot remembers of the group's messages up to upto_ts (see fold in ask.js): { text, upto_ts } or null.
+    memo(groupId) { const r = getMemo.get(groupId); return r ? { ...r } : null; },
+    setMemo(groupId, text, uptoTs) { putMemo.run(groupId, text, uptoTs); },
     staleGroups(groupIds, olderThanTs) {
       return groupIds.filter((id) => (groupTs.get(id)?.updated_ts ?? -Infinity) < olderThanTs);
     },

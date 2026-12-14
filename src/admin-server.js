@@ -8,7 +8,7 @@ import { listTenants, addTenant, setClaudeCredential, removeTenant, pinAccount, 
 import { credentialKind } from "./claude.js";
 import { isPm2SafeName } from "./pm2.js";
 import { describeError } from "./describe-error.js";
-import { readAccess, saveDefault, saveGroup } from "./access-db.js";
+import { readAccess, saveDefault, saveGroup, clearMemos } from "./access-db.js";
 import { STALE_MS } from "./alerts.js";
 import { ZALO_TOKEN_RE } from "./zalo-bot.js";
 import { readInstructions, writeInstructions, MAX_INSTRUCTIONS } from "./instructions.js";
@@ -60,6 +60,8 @@ const MESSAGES = {
   "zalobot-network": "Không kết nối được tới Zalo để kiểm tra token. Token chưa được lưu, hãy thử lại.",
   "instructions-saved": "Đã lưu chỉ dẫn. Bot dùng chỉ dẫn mới từ câu hỏi kế tiếp.",
   "instructions-failed": "Không lưu được chỉ dẫn (tối đa 4000 ký tự).",
+  "memo-cleared": "Đã xóa ghi nhớ. Ở câu hỏi kế tiếp bot đọc lại tin gốc 7 ngày gần nhất.",
+  "memo-failed": "Không xóa được ghi nhớ (bot chưa có dữ liệu, hoặc chưa khởi động lại sau khi cập nhật).",
   "access-saved": "Đã lưu quyền hỏi.",
   "access-failed": "Không lưu được quyền hỏi.",
 };
@@ -218,7 +220,7 @@ const shell = (body) => `<header><div class="bar"><span class="brand">Toine · Q
 ${body}
 </main>`;
 
-const OK_MSGS = new Set(["added", "claude-saved", "qr-created", "confirmed", "cancelled", "restarted", "started", "deleted", "access-saved", "alert-code", "alert-off", "alert-on", "instructions-saved", "zalobot-saved"]);
+const OK_MSGS = new Set(["added", "claude-saved", "qr-created", "confirmed", "cancelled", "restarted", "started", "deleted", "access-saved", "alert-code", "alert-off", "alert-on", "instructions-saved", "memo-cleared", "zalobot-saved"]);
 const notice = (msg) => (Object.hasOwn(MESSAGES, msg) ? `<p id="msg" class="notice ${OK_MSGS.has(msg) ? "ok" : "err"}" role="status">${esc(MESSAGES[msg])}</p>\n` : "");
 
 const loginPage = (msg) => page("Đăng nhập admin", `<div class="login"><div class="card">
@@ -357,11 +359,13 @@ ${notice(msg)}<p class="muted">Chỉ dẫn cho bot biết cách trả lời khi 
 <div class="card"><form method="post" action="${name ? `/admin/tenants/${esc(name)}/instructions` : "/admin/instructions"}" class="stack">
 <textarea name="instructions" maxlength="${MAX_INSTRUCTIONS}" aria-label="Chỉ dẫn">${esc(readInstructions(instructionsFile(name)) ?? "")}</textarea>
 <div><button class="primary">Lưu</button></div></form></div>
+${name ? `<div class="card"><h2>Ghi nhớ tin cũ</h2><p class="muted">Tin cũ hơn 3 ngày được bot tóm lại thành một bản ghi nhớ cho mỗi group, để không gửi lại tin gốc cho Claude ở mỗi câu hỏi. Nếu bot nhắc việc đã xong hoặc nhớ sai, hãy xóa ghi nhớ: bot đọc lại tin gốc 7 ngày gần nhất và ghi nhớ lại từ đầu.</p>
+<form method="post" action="/admin/tenants/${esc(name)}/forget"><button>Xóa ghi nhớ</button></form></div>` : ""}
 ${inEffect}`));
   };
 
   async function post(req, res, p) {
-    const t = /^\/admin\/tenants\/([^/]+)\/(claude|qr|confirm|restart|delete|newlink|alertcode|alerttoggle|instructions|access\/default|access\/group)$/.exec(p);
+    const t = /^\/admin\/tenants\/([^/]+)\/(claude|qr|confirm|restart|delete|newlink|alertcode|alerttoggle|instructions|forget|access\/default|access\/group)$/.exec(p);
     if (!t && !["/admin/login", "/admin/logout", "/admin/tenants", "/admin/instructions", "/admin/zalobot"].includes(p)) return send(res, 404);
     const sid = sidOf(req);
     if (p !== "/admin/login" && !auth.check(sid)) return redirect(res);
@@ -469,6 +473,9 @@ ${inEffect}`));
         return redirect(res, "link-failed");
       }
       return redirect(res, "link-rotated");
+    }
+    if (t[2] === "forget") {
+      return send(res, 303, { Location: `/admin/tenants/${name}/instructions?msg=${clearMemos(path.join(dataDir, name, "messages.sqlite")) ? "memo-cleared" : "memo-failed"}` });
     }
     if (t[2] === "alerttoggle") {
       const off = field("off") === "1"; // the form says which state it asks for, so a stale page or a double click cannot flip it back

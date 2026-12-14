@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { toRow, openStore } from "../src/store.js";
-import { createAsker, buildSystem, mergeInstructions, DEFAULT_INSTRUCTIONS, BUSY, SORRY, NO_CLAUDE } from "../src/ask.js";
+import { createAsker, buildSystem, buildFoldSystem, mergeInstructions, DEFAULT_INSTRUCTIONS, BUSY, SORRY, NO_CLAUDE } from "../src/ask.js";
 
 const MIN = 60_000;
 const NOW = Date.UTC(2026, 11, 9, 9, 0); // 2026-12-09 16:00 in Asia/Ho_Chi_Minh
@@ -576,4 +576,43 @@ test("20000 tin trong group: consider trả về dưới 50 ms, cả đường t
   assert.ok(input.length <= 150000 + 200);
   assert.match(input, /tin số 19999 /);
   assert.doesNotMatch(input, /tin số 0 /);
+});
+
+test("ghi nhớ: tin cũ hơn 3 ngày được gộp một lần sau câu trả lời, câu sau chỉ gửi bản ghi nhớ và tin từ mốc đó; gộp lỗi → giữ nguyên, báo cố định", async (t) => {
+  const b = setup(t);
+  b.allow("u1", "g1");
+  const DAY = 24 * 60 * MIN;
+  const old = (id, ts, content) => b.save(question(id, { mentions: null, ts, content }));
+  old("o1", NOW - 5 * DAY, "việc cũ");
+  old("o2", NOW - 3 * DAY, "đúng 3 ngày");
+  old("o3", NOW - DAY, "việc mới");
+  b.ask(question("q1", { content: "@Bot gì?" }));
+  assert.ok(b.asks[0].opts.input.includes("việc cũ") && !b.asks[0].opts.input.includes("Ghi nhớ"));
+  b.asks[0].resolve("trả lời");
+  await flush();
+  assert.equal(b.asks.length, 2, "one fold call after the answer");
+  assert.equal(b.asks[1].opts.system, buildFoldSystem("MARK1"));
+  assert.equal(b.asks[1].opts.input, [
+    "<<<DU-LIEU MARK1>>>", "Bản ghi nhớ cũ:", "(chưa có)", "", "Tin nhắn mới, từ cũ đến mới:",
+    "[2026-12-04 16:00] An: việc cũ", "[2026-12-06 16:00] An: đúng 3 ngày", "<<<HET-DU-LIEU MARK1>>>",
+  ].join("\n"));
+  b.asks[1].reject(new Error("SECRET"));
+  await flush();
+  assert.equal(b.store.memo("g1"), null);
+  assert.deepEqual(b.notes, ["lỗi khi ghi nhớ tin cũ"]);
+
+  b.ask(question("q2", { content: "@Bot gì?" }));
+  b.asks[2].resolve("trả lời");
+  await flush();
+  b.asks[3].resolve("  - A làm X  ");
+  await flush();
+  assert.deepEqual(b.store.memo("g1"), { text: "- A làm X", upto_ts: NOW - 3 * DAY });
+
+  b.ask(question("q3", { content: "@Bot gì?" }));
+  const input = b.asks[4].opts.input;
+  assert.ok(input.includes("Ghi nhớ về các tin cũ hơn (đến 2026-12-06 16:00):\n- A làm X\nCác tin từ sau đó:\n[2026-12-08 16:00] An (ID1): việc mới\n"));
+  assert.ok(!input.includes("việc cũ") && !input.includes("đúng 3 ngày"));
+  b.asks[4].resolve("trả lời");
+  await flush();
+  assert.equal(b.asks.length, 5, "nothing older than 4 days is left to fold");
 });
