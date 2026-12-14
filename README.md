@@ -211,3 +211,19 @@ Bot ping healthchecks.io mỗi 5 phút khi đang kết nối và lần đối so
 - **Mỗi đối tác đúng một tiến trình.** Không chạy hai tiến trình cho cùng một `<tên>`.
 - **Đặt `DATA_DIR` ra ngoài thư mục OneDrive** trước khi dùng dữ liệu thật của đối tác (file phiên, tin nhắn, sao lưu không được đồng bộ lên cloud).
 - `zca-js` là thư viện không chính thức: Zalo có thể khóa tài khoản bot bất cứ lúc nào. Dùng tài khoản riêng cho bot.
+
+## Giữ pin 40-80% (máy Sonim cắm sạc liên tục)
+
+`scripts/charge-cycle.sh` chạy trên điện thoại với quyền root: pin lên 80% thì ngắt sạc (dù vẫn cắm), tụt xuống 40% thì cho sạc lại. Quyền root lấy qua adb (bản Android `userdebug`), nên phải cài và chạy từ một máy tính có adb, điện thoại cắm USB:
+
+```bash
+tr -d '\r' < scripts/charge-cycle.sh | adb shell 'cat > /data/local/tmp/charge-cycle.sh'
+adb shell 'su 0 sh -c "setsid sh /data/local/tmp/charge-cycle.sh </dev/null >/dev/null 2>&1 &"'
+```
+
+- **Chạy hai lệnh trên từ Git Bash, không phải PowerShell**: PowerShell làm mất dấu ngoặc kép bên trong, lệnh thứ hai khi đó không khởi động gì mà cũng không báo lỗi. Kiểm tra bằng dòng `started` mới trong nhật ký.
+- Rút/cắm lại USB không làm script dừng (script tự rời nhóm tiến trình của `adbd`, nhóm bị Android giết mỗi lần `adbd` khởi động lại).
+- **Sau mỗi lần điện thoại khởi động lại phải chạy lại lệnh thứ hai**: script không tự chạy lại, và máy sạc bình thường (lên 100%) cho tới khi chạy.
+- Đổi ngưỡng: thêm `HIGH=70 LOW=30` trước `setsid`. Chạy lại lệnh sẽ thay bản đang chạy.
+- Dừng: `adb shell 'su 0 sh -c "kill \$(cat /data/local/tmp/charge-cycle.pid)"'` (script bật sạc lại trước khi thoát).
+- Nhật ký (chỉ ghi lúc đổi trạng thái): `/data/local/tmp/charge-cycle.log`, đọc được từ Termux.
