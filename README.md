@@ -125,10 +125,14 @@ Lệnh in `Trang admin: <PUBLIC_URL>/admin`. Nếu `cloudflared` thoát hoặc c
 
 Tiến trình admin tự nhắn Zalo cho người phụ trách của từng bot khi bot đó gặp sự cố, qua một bot riêng trên [Zalo Bot Platform](https://bot.zaloplatforms.com/) (chính thức, gói Basic miễn phí: 50 người dùng, 3.000 tin/tháng). Đây là kênh cảnh báo duy nhất: bot không còn gửi gì ra dịch vụ theo dõi bên ngoài.
 
+Quy trình đầy đủ, ai làm gì ở từng bước: [docs/canh-bao-zalo.md](docs/canh-bao-zalo.md).
+
 Thiết lập một lần:
 
 1. Trong Zalo, tìm OA "Zalo Bot Manager", chọn "Tạo bot" (tên phải bắt đầu bằng "Bot", ví dụ "Bot Canh Bao"). Zalo gửi token của bot qua tin nhắn.
-2. Ở cuối trang admin, mục "Cảnh báo qua Zalo", dán token rồi bấm "Lưu token". Có hiệu lực ngay, không cần khởi động lại; trang không kiểm tra token với Zalo và không bao giờ hiện lại token (lưu ở `ZALO_BOT_TOKEN` trong `${DATA_DIR:-tenants}/admin.env`). Đổi token: dán token mới. Token là bí mật: ai có nó đều nhắn được dưới tên bot. Không đặt webhook cho bot này (trang dùng `getUpdates`, hai cách loại trừ nhau).
+2. Ở cuối trang admin, mục "Cảnh báo qua Zalo", dán token rồi bấm "Lưu token". Trang hỏi Zalo trước khi lưu (`getMe`): token sai hoặc không kết nối được Zalo thì không lưu và báo lý do. Lưu xong có hiệu lực ngay, không cần khởi động lại; trang không bao giờ hiện lại token (lưu ở `ZALO_BOT_TOKEN` trong `${DATA_DIR:-tenants}/admin.env`). Đổi token: dán token mới. Token là bí mật: ai có nó đều nhắn được dưới tên bot. Không đặt webhook cho bot này (trang dùng `getUpdates`, hai cách loại trừ nhau).
+
+Tin người phụ trách nhắn cho bot cảnh báo đến trang admin qua webhook: khi có token, trang tự đăng ký địa chỉ `<PUBLIC_URL>/zalo/webhook` với Zalo (kèm một mã bí mật tự sinh, lưu ở `ZALO_WEBHOOK_SECRET` trong `admin.env`, đổi mỗi lần đổi token) và chỉ nhận yêu cầu mang đúng mã đó. Không cần tự gọi `setWebhook`. Chạy `--local` thì không có địa chỉ công khai nên trang xóa webhook và hỏi Zalo bằng `getUpdates`.
 
 Đăng ký người phụ trách cho một bot:
 
@@ -142,7 +146,12 @@ Khi nào có tin:
 - Bot không ghi nhịp sống quá 15 phút, hoặc báo lỗi mà 10 phút sau chưa tự hồi phục: báo "không hoạt động", đề nghị liên hệ quản trị viên.
 - Bot vẫn hỏng sau 24 giờ: nhắc lại mỗi ngày một lần. Bot có nhịp sống tốt trở lại: báo "đã hoạt động lại".
 
-Giới hạn: việc theo dõi nằm trong tiến trình admin, nên admin dừng (hoặc cả máy tắt) thì không có tin Zalo nào, và không có gì khác báo thay: máy tắt, mất mạng hay admin chết đều im lặng. Muốn bắt được trường hợp đó phải có một dịch vụ theo dõi từ bên ngoài. Người nhận và trạng thái đã báo lưu ở `alert.json` trong thư mục của bot. Tài liệu Zalo không nói rõ bot có gửi được cho người đã lâu không nhắn gì cho nó hay không: sau khi thiết lập hãy thử thật một lần (đăng ký, hôm sau `pm2 stop <tên>` hơn 15 phút, xem tin có tới không). Gửi thất bại thì log của admin có dòng `[alerts] sendMessage thất bại: mã …` (422 = bot không được phép gửi cho người đó, 429 = hết hạn mức tháng).
+Giới hạn: việc theo dõi nằm trong tiến trình admin, nên admin dừng (hoặc cả máy tắt) thì không có tin Zalo nào, và không có gì khác báo thay: máy tắt, mất mạng hay admin chết đều im lặng. Muốn bắt được trường hợp đó phải có một dịch vụ theo dõi từ bên ngoài. Người nhận và trạng thái đã báo lưu ở `alert.json` trong thư mục của bot. Tài liệu Zalo không nói rõ bot có gửi được cho người đã lâu không nhắn gì cho nó hay không: sau khi thiết lập hãy thử thật một lần (đăng ký, hôm sau `pm2 stop <tên>` hơn 15 phút, xem tin có tới không). Khi cảnh báo không đi được:
+
+- **Zalo chỉ cho bot nhắn người đã nhắn cho nó.** Người phụ trách đã nhắn mã đăng ký nên thường gửi được, nhưng nếu Zalo từ chối (mã 422 hoặc 410) thì cột "Trạng thái" của bot hiện "Gửi cảnh báo thất bại (mã …)". Nhờ người đó mở bot cảnh báo trên Zalo và nhắn một tin bất kỳ: bot trả lời họ và gửi lại cảnh báo đang chờ trong vòng một phút.
+- Mã 429 là bot cảnh báo đã hết hạn mức tin trong tháng. Sau mỗi lần bị từ chối, trang thử lại sau 15 phút chứ không thử mỗi phút.
+- Mục "Cảnh báo qua Zalo" ở cuối trang admin hiện "Kênh cảnh báo đang lỗi (…)" khi chưa đăng ký được webhook với Zalo (mã 401 = token đã bị reset: dán token mới; `webhook.err.unreachable` = Zalo chưa gọi được địa chỉ công khai của trang admin, thường là tunnel chưa lên). Trang tự thử lại.
+- Mỗi lần gửi thất bại cũng có dòng `[alerts] sendMessage thất bại: mã …` trong log của admin.
 
 ### Lấy token Pro
 

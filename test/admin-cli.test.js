@@ -124,7 +124,7 @@ test("buildAdmin: token bot Zalo lưu từ trang admin ghi vào admin.env và th
   const settings = loadAdminSettings(d, { local: true });
   const made = [];
   const createAlerts = () => { const a = { started: 0, stopped: 0, start() { a.started++; }, stop() { a.stopped++; } }; made.push(a); return a; };
-  const { server, sessions, alerts } = buildAdmin({ dataDir: d, settings, deps: { startLogin: async () => "declined", createAlerts } });
+  const { server, sessions, alerts } = buildAdmin({ dataDir: d, settings, deps: { startLogin: async () => "declined", createAlerts, createZaloBot: ({ token }) => ({ check: async () => (token === "999:bad" ? { ok: false, reason: "rejected" } : { ok: true }) }) } });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   t.after(async () => { sessions.stop(); server.closeAllConnections(); await new Promise((r) => server.close(r)); });
   const origin = `http://127.0.0.1:${server.address().port}`;
@@ -133,10 +133,15 @@ test("buildAdmin: token bot Zalo lưu từ trang admin ghi vào admin.env và th
   assert.equal(made.length, 0);
   const post = (p, body, cookie) => fetch(origin + p, { method: "POST", redirect: "manual", headers: { origin, "content-type": "application/x-www-form-urlencoded", ...(cookie ? { cookie } : {}) }, body: new URLSearchParams(body) });
   const cookie = (await post("/admin/login", { password: PW })).headers.get("set-cookie").split(";")[0];
+  const secrets = [];
   for (const token of ["111:aaa", "222:bbb"]) {
     assert.match((await post("/admin/zalobot", { token }, cookie)).headers.get("location"), /msg=zalobot-saved/);
     assert.equal(loadAdminSettings(d, { local: true }).zaloBotToken, token);
+    secrets.push(loadAdminSettings(d, { local: true }).zaloWebhookSecret);
   }
+  assert.ok(/^[0-9a-f]{48}$/.test(secrets[0]) && secrets[0] !== secrets[1], "mỗi token một secret webhook mới");
+  assert.match((await post("/admin/zalobot", { token: "999:bad" }, cookie)).headers.get("location"), /msg=zalobot-rejected/);
+  assert.equal(loadAdminSettings(d, { local: true }).zaloBotToken, "222:bbb", "token bị Zalo từ chối không được lưu");
   assert.deepEqual(made.map((a) => [a.started, a.stopped]), [[1, 1], [1, 0]]);
   alerts.stop();
   assert.equal(made[1].stopped, 1);

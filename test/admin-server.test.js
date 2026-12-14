@@ -8,7 +8,7 @@ import path from "node:path";
 import { createAdminServer } from "../src/admin-server.js";
 import { hashPassword, createAuth } from "../src/admin-auth.js";
 import { createLoginSessions } from "../src/login-sessions.js";
-import { addTenant, pinAccount, listTenants, linkAlert } from "../src/tenants.js";
+import { addTenant, pinAccount, listTenants, linkAlert, markAlertFailed } from "../src/tenants.js";
 import { readEnvFile } from "../src/env-file.js";
 import { openStore } from "../src/store.js";
 import { DatabaseSync } from "node:sqlite";
@@ -36,7 +36,7 @@ function assertSafe(res, p) {
 }
 
 // relative: the server gets dataDir as a path relative to the cwd, like the default DATA_DIR "tenants".
-async function setup(t, { check = async () => ({ ok: true }), restart = async () => ({ ok: true, started: false }), remove = async () => ({ ok: true }), wrapSessions = (x) => x, relative = false, alertsEnabled = false } = {}) {
+async function setup(t, { check = async () => ({ ok: true }), restart = async () => ({ ok: true, started: false }), remove = async () => ({ ok: true }), wrapSessions = (x) => x, relative = false, alertsEnabled = false, alertsProblem = null, zaloWebhook = null } = {}) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "admin-server-"));
   const clock = { t: 1_800_000_000_000 };
   const auth = createAuth({ passwordHash: HASH, now: () => clock.t });
@@ -51,7 +51,7 @@ async function setup(t, { check = async () => ({ ok: true }), restart = async ()
   const restartBot = async (a) => { restarts.push(a); return restart(a); };
   const server = createAdminServer({
     dataDir: relative ? path.relative(process.cwd(), dataDir) : dataDir,
-    publicUrl: PUBLIC, auth, sessions, checkCredential, restartBot, removeBot, alertsEnabled: () => alertsEnabled, saveZaloBotToken: (x) => { if (x === "no") throw new Error("EACCES"); zaloTokens.push(x); }, claudeBin: "fake-claude", now: () => clock.t,
+    publicUrl: PUBLIC, auth, sessions, checkCredential, restartBot, removeBot, alertsEnabled: () => alertsEnabled, alertsProblem: () => alertsProblem, zaloWebhook: () => zaloWebhook, saveZaloBotToken: async (x) => { if (x === "no") throw new Error("EACCES"); if (x === "bad") return { ok: false, reason: "rejected" }; zaloTokens.push(x); return { ok: true }; }, claudeBin: "fake-claude", now: () => clock.t,
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const { port } = server.address();
@@ -1076,6 +1076,11 @@ test("token bot Zalo: lưu qua trang admin, không hiện lại; sai dạng ho�
   assert.ok(!(await s.dashboard(cookie, "?msg=zalobot-saved")).includes(TOKEN));
   assert.equal((await s.call("POST", "/admin/zalobot", { cookie, form: { token: "no" } })).location, "/admin?msg=zalobot-failed");
   assert.equal(logged.length, 1);
+  assert.equal((await s.call("POST", "/admin/zalobot", { cookie, form: { token: "bad" } })).location, "/admin?msg=zalobot-rejected");
+  assert.ok((await s.dashboard(cookie, "?msg=zalobot-rejected")).includes("Zalo không nhận token này"));
+  assert.deepEqual(s.zaloTokens, [TOKEN]);
+  const broken = await setup(t, { alertsEnabled: true, alertsProblem: "getUpdates: mã 401" });
+  assert.ok((await broken.dashboard(await broken.login())).includes("Kênh cảnh báo đang lỗi (getUpdates: mã 401)"));
 });
 
 test("bật/tắt cảnh báo từng bot: nút chỉ hiện khi đã có người nhận; lưu đúng trạng thái được yêu cầu; chưa đăng nhập → không đổi", async (t) => {
@@ -1094,4 +1099,29 @@ test("bật/tắt cảnh báo từng bot: nút chỉ hiện khi đã có ngườ
   assert.ok(page.includes("(đang tắt)") && page.includes(">Bật cảnh báo<") && page.includes("Đã tắt cảnh báo"));
   assert.equal((await s.call("POST", "/admin/tenants/lan/alerttoggle", { cookie, form: { off: "0" } })).location, "/admin?msg=alert-on");
   assert.deepEqual([alert().off, alert().chatId], [false, "chat-1"]);
+  assert.ok(!(await s.dashboard(cookie)).includes("Gửi cảnh báo thất bại"));
+  markAlertFailed(s.dataDir, "lan", 422, s.clock.t);
+  assert.ok((await s.dashboard(cookie)).includes("Gửi cảnh báo thất bại (mã 422)</b>: Zalo chỉ cho bot nhắn người đã nhắn cho nó"));
+});
+
+test("webhook Zalo: đúng secret → 200 và sự kiện tới bộ cảnh báo (không cần cookie hay Origin); sai secret, GET, chưa bật → 404; thân hỏng hay quá lớn → không có sự kiện", async (t) => {
+  const SECRET = "ab".repeat(24);
+  const events = [];
+  const s = await setup(t, { zaloWebhook: { secret: SECRET, onUpdate: async (u) => { events.push(u); if (u.boom) throw new Error("x"); } } });
+  const logged = captureErrors(t);
+  const post = (secret, body, extra = {}) => fetch(`http://127.0.0.1:${s.port}/zalo/webhook`, { method: "POST", headers: { "content-type": "application/json", ...(secret ? { "x-bot-api-secret-token": secret } : {}) }, body, ...extra });
+  const ev = { event_name: "message.text.received", message: { chat: { id: "c1", chat_type: "PRIVATE" }, text: "12345678" } };
+  assert.equal((await post(SECRET, JSON.stringify(ev))).status, 200);
+  assert.equal((await post(SECRET, JSON.stringify({ ok: true, result: ev }))).status, 200);
+  assert.deepEqual(events, [ev, ev]);
+  for (const bad of [null, "sai", SECRET.slice(1) + "0", SECRET + "a"]) assert.equal((await post(bad, JSON.stringify(ev))).status, 404);
+  assert.equal((await fetch(`http://127.0.0.1:${s.port}/zalo/webhook`, { headers: { "x-bot-api-secret-token": SECRET } })).status, 404);
+  assert.equal((await post(SECRET, "{khong phai json")).status, 200);
+  assert.equal((await post(SECRET, JSON.stringify({ pad: "x".repeat(70 * 1024) }))).status, 200);
+  assert.equal(events.length, 2);
+  assert.equal((await post(SECRET, JSON.stringify({ boom: true }))).status, 200);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(logged.length, 1, "lỗi khi xử lý sự kiện chỉ ghi log");
+  const off = await setup(t);
+  assert.equal((await fetch(`http://127.0.0.1:${off.port}/zalo/webhook`, { method: "POST", headers: { "x-bot-api-secret-token": SECRET }, body: "{}" })).status, 404);
 });

@@ -36,6 +36,7 @@ function readStatus(file) {
 }
 
 // Who gets this bot's Zalo alerts (alert.json, kept by the admin process): { chatId, name, code, codeAt, alertedAt }, each null when unset, and off (true: the operator paused this bot's alerts).
+// failAt / failCode: the last alert Zalo refused (when, and Zalo's error code); null once one goes through.
 function readAlert(file) {
   let a = null;
   try { a = JSON.parse(fs.readFileSync(file, "utf8")); } catch { /* none yet */ }
@@ -47,6 +48,8 @@ function readAlert(file) {
     codeAt: num(a?.codeAt),
     alertedAt: num(a?.alertedAt),
     off: a?.off === true,
+    failAt: num(a?.failAt),
+    failCode: num(a?.failCode),
   };
 }
 
@@ -149,16 +152,21 @@ export function linkAlert(dataDir, code, chatId, displayName, now = Date.now()) 
   const t = listTenants(dataDir).find((x) => x.alert.code && now - x.alert.codeAt < CODE_TTL_MS && crypto.timingSafeEqual(Buffer.from(x.alert.code), given));
   if (!t) return null;
   const name = String(displayName ?? "").replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 64);
-  patchAlert(dataDir, t.name, { chatId, name, code: null, codeAt: null, alertedAt: null });
+  patchAlert(dataDir, t.name, { chatId, name, code: null, codeAt: null, alertedAt: null, failAt: null, failCode: null });
   return t.name;
 }
 
 // Pauses or resumes this bot's alerts. alertedAt is cleared so a bot still down when alerts resume is reported afresh.
 export function setAlertOff(dataDir, name, off) {
-  patchAlert(dataDir, name, { off: off === true, alertedAt: null });
+  patchAlert(dataDir, name, { off: off === true, alertedAt: null, failAt: null, failCode: null });
 }
 
 // at: when the "down" alert went out, or null once the bot is back.
 export function markAlerted(dataDir, name, at) {
-  patchAlert(dataDir, name, { alertedAt: at });
+  patchAlert(dataDir, name, { alertedAt: at, failAt: null, failCode: null });
+}
+
+// Zalo refused an alert for this bot; at null forgets the failure, so the next check sends again at once.
+export function markAlertFailed(dataDir, name, code, at) {
+  patchAlert(dataDir, name, at === null ? { failAt: null, failCode: null } : { failAt: at, failCode: code });
 }

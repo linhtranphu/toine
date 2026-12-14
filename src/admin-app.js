@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { readEnvFile, updateEnvFile } from "./env-file.js";
@@ -44,7 +45,9 @@ export function loadAdminSettings(dataDir, { local }) {
   // optional: token of the Zalo Bot Platform bot that sends alerts; it goes into request URLs
   const zaloBotToken = get("ZALO_BOT_TOKEN") || null;
   if (zaloBotToken && !ZALO_TOKEN_RE.test(zaloBotToken)) throw new Error(`ZALO_BOT_TOKEN trong ${file} sai dạng`);
-  if (local) return { passwordHash, publicUrl: null, tunnelName: null, claudeBin, zaloBotToken };
+  // made by this program; anything else is replaced the next time alerts start
+  const zaloWebhookSecret = /^[0-9a-f]{48}$/.test(get("ZALO_WEBHOOK_SECRET") ?? "") ? get("ZALO_WEBHOOK_SECRET") : null;
+  if (local) return { passwordHash, publicUrl: null, tunnelName: null, claudeBin, zaloBotToken, zaloWebhookSecret };
   const tunnelName = get("TUNNEL_NAME");
   if (!tunnelName) throw new Error(`thiếu TUNNEL_NAME trong ${file}.\n${TUNNEL_HELP}`);
   if (!TUNNEL_NAME_RE.test(tunnelName)) throw new Error(`TUNNEL_NAME không hợp lệ (chỉ chữ, số, . _ -, không bắt đầu bằng - hoặc .) trong ${file}`);
@@ -53,7 +56,7 @@ export function loadAdminSettings(dataDir, { local }) {
   if (!/^https:\/\/[^/?#\s]+$/.test(publicUrl) || !URL.canParse(publicUrl)) {
     throw new Error(`PUBLIC_URL phải bắt đầu bằng https:// và chỉ gồm tên miền, không có đường dẫn, dấu / ở cuối hay tham số (trong ${file})`);
   }
-  return { passwordHash, publicUrl, tunnelName, claudeBin, zaloBotToken };
+  return { passwordHash, publicUrl, tunnelName, claudeBin, zaloBotToken, zaloWebhookSecret };
 }
 
 // deps: { startLogin, checkCredential, restartBot, removeBot } (injected by tests; admin.js passes the real startLogin).
@@ -70,18 +73,37 @@ export function buildAdmin({ dataDir, settings, deps }) {
     removeBot: deps.removeBot ?? realRemove,
     alertsEnabled: () => Boolean(settings.zaloBotToken),
     // A token saved on the page takes effect at once: the old watcher stops and one with the new token takes over.
-    saveZaloBotToken: (token) => {
-      updateEnvFile(adminEnvPath(dataDir), { ZALO_BOT_TOKEN: token });
+    alertsProblem: () => current?.problem?.() ?? null,
+    zaloWebhook: () => (current && settings.zaloWebhookSecret ? { secret: settings.zaloWebhookSecret, onUpdate: (u) => current.onUpdate(u) } : null),
+    saveZaloBotToken: async (token) => {
+      const checked = await (deps.createZaloBot ?? createZaloBot)({ token }).check();
+      if (!checked.ok) return checked;
+      const secret = newSecret(); // a new one per token: events of the bot being replaced stop being accepted
+      updateEnvFile(adminEnvPath(dataDir), { ZALO_BOT_TOKEN: token, ZALO_WEBHOOK_SECRET: secret });
       settings.zaloBotToken = token;
+      settings.zaloWebhookSecret = secret;
       current?.stop();
       current = makeAlerts();
       if (started) current.start();
+      return checked;
     },
     claudeBin: settings.claudeBin,
   });
-  const makeAlerts = () => (settings.zaloBotToken
-    ? (deps.createAlerts ?? createAlerts)({ dataDir, bot: createZaloBot({ token: settings.zaloBotToken }), publicUrl: () => settings.publicUrl })
-    : null);
+  const newSecret = () => crypto.randomBytes(24).toString("hex");
+  const makeAlerts = () => {
+    if (!settings.zaloBotToken) return null;
+    if (!settings.zaloWebhookSecret) { // token written into admin.env by hand
+      settings.zaloWebhookSecret = newSecret();
+      updateEnvFile(adminEnvPath(dataDir), { ZALO_WEBHOOK_SECRET: settings.zaloWebhookSecret });
+    }
+    return (deps.createAlerts ?? createAlerts)({
+      dataDir,
+      bot: (deps.createZaloBot ?? createZaloBot)({ token: settings.zaloBotToken }),
+      publicUrl: () => settings.publicUrl,
+      // Zalo refuses localhost and private addresses: with --local the events come by long polling instead
+      webhook: () => (/^https:\/\//.test(settings.publicUrl ?? "") ? { url: `${settings.publicUrl}/zalo/webhook`, secret: settings.zaloWebhookSecret } : null),
+    });
+  };
   let current = makeAlerts();
   let started = false;
   const alerts = { start() { started = true; current?.start(); }, stop() { started = false; current?.stop(); } };

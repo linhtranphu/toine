@@ -15,6 +15,7 @@ import { readInstructions, writeInstructions, MAX_INSTRUCTIONS } from "./instruc
 import { DEFAULT_INSTRUCTIONS } from "./ask.js";
 
 const MAX_BODY = 8 * 1024;
+const MAX_WEBHOOK_BODY = 64 * 1024;
 const MAX_ACCESS_BODY = 64 * 1024; // the permission forms carry one field per ticked member
 const REASONS = ["máy chưa cài Claude Code", "quá 60 giây", "token bị từ chối", "key bị từ chối", "không kết nối được tới Claude API"];
 const MESSAGES = {
@@ -55,6 +56,8 @@ const MESSAGES = {
   "alert-toggle-failed": "Không đổi được cảnh báo.",
   "zalobot-saved": "Đã lưu token bot Zalo. Cảnh báo đã bật: bấm \"Tạo mã cảnh báo\" ở từng bot để đăng ký người nhận.",
   "zalobot-failed": "Không lưu được token bot Zalo. Token chỉ gồm chữ, số và các dấu : . _ -",
+  "zalobot-rejected": "Zalo không nhận token này (sai, hoặc đã bị reset). Token chưa được lưu.",
+  "zalobot-network": "Không kết nối được tới Zalo để kiểm tra token. Token chưa được lưu, hãy thử lại.",
   "instructions-saved": "Đã lưu chỉ dẫn. Bot dùng chỉ dẫn mới từ câu hỏi kế tiếp.",
   "instructions-failed": "Không lưu được chỉ dẫn (tối đa 4000 ký tự).",
   "access-saved": "Đã lưu quyền hỏi.",
@@ -224,7 +227,7 @@ ${notice(msg)}<form method="post" action="/admin/login" class="stack">
 <label>Mật khẩu <input type="password" name="password" autocomplete="current-password" required autofocus></label>
 <button class="primary">Đăng nhập</button></form></div></div>`);
 
-export function createAdminServer({ dataDir, publicUrl, auth, sessions, checkCredential, restartBot, removeBot, alertsEnabled = () => false, saveZaloBotToken, claudeBin = "claude", now = Date.now }) {
+export function createAdminServer({ dataDir, publicUrl, auth, sessions, checkCredential, restartBot, removeBot, alertsEnabled = () => false, alertsProblem = () => null, zaloWebhook = () => null, saveZaloBotToken, claudeBin = "claude", now = Date.now }) {
   // publicUrl may be a function: with --local the port is known only after listen.
   const base = () => (typeof publicUrl === "function" ? publicUrl() : publicUrl);
   const linkBase = () => base().replace(/\/+$/, "");
@@ -255,7 +258,7 @@ export function createAdminServer({ dataDir, publicUrl, auth, sessions, checkCre
       : now() - st.at.getTime() > STALE_MS ? `Không phản hồi từ ${time(st.at)}`
       : `Đang chạy (ping ${time(st.at)})`;
     // name is the recipient's Zalo display name: their own text, always escaped
-    const alert = !alertsEnabled() ? "" : `<br><small>Nhận cảnh báo Zalo: ${t.alert.chatId ? `<b>${esc(t.alert.name || "đã đăng ký")}</b>${t.alert.off ? " (đang tắt)" : ""}` : "chưa có ai"}${t.alert.code ? `<br>Mã đăng ký <b>${t.alert.code}</b>: người phụ trách nhắn mã này cho bot cảnh báo trên Zalo (dùng một lần, hết hạn sau 24 giờ).` : ""}</small>`;
+    const alert = !alertsEnabled() ? "" : `<br><small>Nhận cảnh báo Zalo: ${t.alert.chatId ? `<b>${esc(t.alert.name || "đã đăng ký")}</b>${t.alert.off ? " (đang tắt)" : ""}${t.alert.failAt === null ? "" : `<br><b>Gửi cảnh báo thất bại${t.alert.failCode ? ` (mã ${t.alert.failCode})` : ""}</b>: ${t.alert.failCode === 429 ? "bot cảnh báo đã hết hạn mức tin trong tháng." : "Zalo chỉ cho bot nhắn người đã nhắn cho nó. Nhờ người này mở bot cảnh báo trên Zalo và nhắn một tin bất kỳ; bot sẽ gửi lại trong một phút."}`}` : "chưa có ai"}${t.alert.code ? `<br>Mã đăng ký <b>${t.alert.code}</b>: người phụ trách nhắn mã này cho bot cảnh báo trên Zalo (dùng một lần, hết hạn sau 24 giờ).` : ""}</small>`;
     const expired = (s?.state === "declined" || s?.state === "error") && !s.token && !s.displayName; // never opened
     let login = s ? esc(expired ? "Link hết hạn" : STATE_TEXT[s.state] ?? "") : "";
     if (s?.token) {
@@ -300,7 +303,7 @@ ${rows || `<tr><td colspan="6" class="empty">Chưa có bot nào. Thêm bot ở b
 <button class="primary">Thêm bot</button></form>
 <p class="muted" style="margin:8px 0 0">Tên chỉ gồm chữ, số, - và _ (tối đa 64 ký tự).</p></div>
 <div class="card"><h2>Cảnh báo qua Zalo</h2>
-<p class="muted" style="margin:0 0 8px">${alertsEnabled() ? "Đã có token: cảnh báo đang bật. Dán token mới để thay." : "Chưa có token: chưa có cảnh báo nào được gửi."} Token lấy từ OA "Zalo Bot Manager" trong Zalo (chọn "Tạo bot"). Token không bao giờ hiện lại ở đây.</p>
+<p class="muted" style="margin:0 0 8px">${!alertsEnabled() ? "Chưa có token: chưa có cảnh báo nào được gửi." : alertsProblem() ? `<b>Kênh cảnh báo đang lỗi (${esc(alertsProblem())})</b>: bot không nhận được tin đăng ký và có thể không gửi được cảnh báo. Trang tự thử lại; mã 401 là token đã bị reset: dán token mới.` : "Đã có token: cảnh báo đang bật. Dán token mới để thay."} Token lấy từ OA "Zalo Bot Manager" trong Zalo (chọn "Tạo bot"). Token không bao giờ hiện lại ở đây.</p>
 <form method="post" action="/admin/zalobot" class="row">
 <input type="password" name="token" placeholder="Token bot Zalo" aria-label="Token bot Zalo" required maxlength="200" autocomplete="off">
 <button class="primary">Lưu token</button></form></div>
@@ -390,11 +393,12 @@ ${inEffect}`));
     if (p === "/admin/zalobot") {
       const token = field("token");
       if (!ZALO_TOKEN_RE.test(token)) return redirect(res, "zalobot-failed");
-      try { saveZaloBotToken(token); } catch (e) {
+      let r;
+      try { r = await saveZaloBotToken(token); } catch (e) {
         console.error(describeError(e));
         return redirect(res, "zalobot-failed");
       }
-      return redirect(res, "zalobot-saved");
+      return redirect(res, r.ok ? "zalobot-saved" : ["rejected", "network"].includes(r.reason) ? `zalobot-${r.reason}` : "zalobot-failed");
     }
     if (p === "/admin/tenants") {
       try { addTenant(dataDir, field("name")); } catch (e) {
@@ -505,8 +509,24 @@ ${inEffect}`));
     return redirect(res, decision === "save" ? "confirmed" : "cancelled");
   }
 
+  // Events from the Zalo Bot Platform. The caller is not a browser: no cookie, no Origin, only the secret we gave Zalo.
+  async function webhook(req, res) {
+    const w = zaloWebhook();
+    const given = Buffer.from(String(req.headers["x-bot-api-secret-token"] ?? ""));
+    // 404 like any unknown path: a stranger learns nothing about this route
+    if (req.method !== "POST" || !w || given.length !== w.secret.length || !crypto.timingSafeEqual(given, Buffer.from(w.secret))) return send(res, 404);
+    const body = Number(req.headers["content-length"]) > MAX_WEBHOOK_BODY ? null : await readBody(req, MAX_WEBHOOK_BODY);
+    let event = null;
+    try { event = JSON.parse(body); } catch { /* not an event */ }
+    send(res, 200); // Zalo wants a quick 2xx; the work follows
+    if (event && typeof event === "object") {
+      try { await w.onUpdate(event.result ?? event); } catch (e) { console.error(`[alerts] ${describeError(e)}`); }
+    }
+  }
+
   async function handle(req, res) {
     const [p, query = ""] = (req.url ?? "").split(/\?(.*)/s);
+    if (p === "/zalo/webhook") return webhook(req, res);
     const isQ = /^\/[ql](\/|$)/.test(p);
     if (isQ && req.method !== "GET") return send(res, 404, NO_REFERRER);
     if (req.method === "POST") {
