@@ -749,12 +749,39 @@ test("lệnh nhắc trong group: người có quyền đặt, xem, tắt giờ n
     "Bot sẽ nhắc việc từng người trong group này lúc 08:30, 17:00 mỗi ngày.",
     "Bot sẽ nhắc việc từng người trong group này lúc 08:30, 17:00 mỗi ngày.",
     REMIND_HELP,
-    "Group này chưa có giờ nhắc việc. Đặt bằng: đặt nhắc 8h30, 17h",
+    "Đã tắt nhắc việc trong group này. Đặt lại bằng: đặt nhắc 8h30, 17h",
   ]);
   assert.deepEqual(b.store.reminderTimes("g1"), []);
+  cmd("5b", "giờ nhắc"); // asked with none set: not "đã tắt"
+  await flush();
+  assert.equal(b.sent.at(-1)[0].msg, "Group này chưa có giờ nhắc việc. Đặt bằng: đặt nhắc 8h30, 17h");
   cmd("6", "nhắc anh Bình nộp báo cáo"); // not times: a question for Claude
   assert.equal(b.asks.length, 1);
   b.asks[0].resolve("ok");
+});
+
+test("đặt giờ nhắc bằng lời tự do: Claude trả DAT-NHAC → bot lưu giờ và báo lại; TAT → tắt; giờ sai → hướng dẫn; nhắc theo lịch thì không", async (t) => {
+  const b = setup(t);
+  b.allow("u1", "g1");
+  const say = async (id, answer) => {
+    b.ask(question(id, { content: "@Bot nhắc hẹn tóm tắt công việc lúc 10h sáng" }));
+    await flush();
+    b.asks.at(-1).resolve(answer);
+    await flush();
+    return b.sent.at(-1)[0].msg;
+  };
+  assert.equal(await say("1", "DAT-NHAC 10:00, 17:30\n"), "Bot sẽ nhắc việc từng người trong group này lúc 10:00, 17:30 mỗi ngày.");
+  assert.deepEqual(b.store.reminderTimes("g1"), ["10:00", "17:30"]);
+  assert.equal(await say("2", "DAT-NHAC 25:00"), REMIND_HELP);
+  assert.equal(await say("3", "Gõ DAT-NHAC 10:00 để đặt\nnhé"), "Gõ DAT-NHAC 10:00 để đặt\nnhé");
+  assert.deepEqual(b.store.reminderTimes("g1"), ["10:00", "17:30"]);
+  assert.equal(await say("4", "DAT-NHAC TAT"), "Đã tắt nhắc việc trong group này. Đặt lại bằng: đặt nhắc 8h30, 17h");
+  assert.deepEqual(b.store.reminderTimes("g1"), []);
+  b.asker.remind("g1"); // nobody asked: the marker sets nothing
+  await flush();
+  b.asks.at(-1).resolve("DAT-NHAC 09:00");
+  await flush();
+  assert.deepEqual(b.store.reminderTimes("g1"), []);
 });
 
 test("remind: tổng hợp không cần ai hỏi, mỗi người một tin có tag, không quote; KHONG-CO-VIEC → im lặng; Claude lỗi → chỉ báo quản trị", async (t) => {
