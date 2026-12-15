@@ -33,7 +33,7 @@ export function startBot({ api, store, notify, config, creds, exit, deps = {} })
   } = deps;
 
   const asker = createAsker({
-    api, store, notify, now,
+    api, store, notify, now, sleep,
     instructions: () => mergeInstructions(readInstructions(config.defaultInstructionsPath), readInstructions(config.instructionsPath)),
     askClaude: (o) => askClaude({ ...o, envPath: config.envPath, configDir: config.claudeConfigDir, adminEnvPath: config.adminEnvPath }),
   });
@@ -200,6 +200,11 @@ export function startBot({ api, store, notify, config, creds, exit, deps = {} })
   });
 
   on("message", (msg) => {
+    // private messages are answered but never stored
+    if (msg?.type === 0) {
+      try { asker.considerDirect(msg); } catch { /* the asker must not reach the handler */ }
+      return;
+    }
     if (msg?.type !== GROUP) return;
     const r = toRowOwn(msg);
     if (!r) return console.error(`[bot] bỏ qua một tin nhóm không có msgId (group ${msg.threadId})`);

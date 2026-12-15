@@ -63,6 +63,9 @@ export function openStore(dbPath) {
   // shortcut: reads every row of the group at each question; keep a members table when groups pass ~100k messages.
   const senders = db.prepare(`SELECT sender_id, sender_name, MAX(ts) AS last_ts FROM messages
     WHERE group_id = ? AND sender_id IS NOT NULL AND sender_name IS NOT NULL GROUP BY sender_id ORDER BY sender_id LIMIT 200`);
+  const active = db.prepare(`SELECT m.group_id, g.name, MAX(m.ts) AS last_ts FROM messages m
+    LEFT JOIN groups g ON g.group_id = m.group_id WHERE m.group_id IS NOT NULL
+    GROUP BY m.group_id ORDER BY last_ts DESC, m.group_id`);
   const groupTs = db.prepare("SELECT updated_ts FROM groups WHERE group_id = ?");
   const upsertGroup = db.prepare(`INSERT INTO groups (group_id, name, updated_ts) VALUES (?, ?, ?)
     ON CONFLICT (group_id) DO UPDATE SET name = excluded.name, updated_ts = excluded.updated_ts`);
@@ -94,6 +97,8 @@ export function openStore(dbPath) {
     recentTexts(groupId, sinceTs, limit = 7000) { return recent.all(groupId, sinceTs, limit).map((r) => ({ ...r })).reverse(); },
     // Everyone who ever wrote in the group, with their latest name: [{ sender_id, sender_name }], by id.
     senders(groupId) { return senders.all(groupId).map((r) => ({ sender_id: r.sender_id, sender_name: r.sender_name })); },
+    // Every group with a stored message, newest first: [{ group_id, name | null, last_ts }].
+    activeGroups() { return active.all().map((r) => ({ group_id: r.group_id, name: r.name, last_ts: r.last_ts })); },
     // Whether the operator lets this group's photos be read on request (off unless set on the admin page).
     canReadImages(groupId) { return imagesOn.get(groupId) !== undefined; },
     // A stored message's text, or null: what was read from a photo is kept as that photo's text, so no photo is read twice.

@@ -181,6 +181,17 @@ test("staleGroups và setGroupName", () => {
   s.setGroupName("d", "x", 100);
   assert.deepEqual(s.staleGroups(["d"], 100), []); // updated_ts = mốc thì chưa cũ
 });
+test("activeGroups: mỗi group có tin một dòng, mới nhất trước, tên từ bảng groups hoặc null; group chỉ có tên mà chưa có tin thì không có", () => {
+  s.save(toRow(msg("1", { g: "g1", ts: "1000" })), "live");
+  s.save(toRow(msg("2", { g: "g2", ts: "2000" })), "live");
+  s.save(toRow(msg("3", { g: "g1", ts: "3000" })), "live");
+  s.setGroupName("g2", "Nhóm B", 1);
+  s.setGroupName("g9", "Trống", 1);
+  assert.deepEqual(s.activeGroups(), [
+    { group_id: "g1", name: null, last_ts: 3000 },
+    { group_id: "g2", name: "Nhóm B", last_ts: 2000 },
+  ]);
+});
 test("setGroupName ghi đúng name và updated_ts; gọi lần hai ghi đè; null được lưu", () => withFile((file, open) => {
   const st = open();
   const raw = new DatabaseSync(file);

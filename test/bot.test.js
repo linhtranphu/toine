@@ -21,7 +21,7 @@ const groupMsg = (id, { g = "g1", content = "tin", msgType = "webchat" } = {}) =
 // stat: fake fs.statSync for credentials.json; the default says the file does not exist.
 // apiExtra: extra/overriding fake api methods. consider: the fake asker's consider (default records its calls).
 // sleep records its ms and resolves at once.
-function setup(t, { reconcile, saveCredentials, backupIfDue, stat, notifyHangs = false, apiExtra = {}, consider, remind } = {}) {
+function setup(t, { reconcile, saveCredentials, backupIfDue, stat, notifyHangs = false, apiExtra = {}, consider, considerDirect, remind } = {}) {
   t.mock.timers.enable({ apis: ["setInterval", "setTimeout", "Date"], now: NOW });
   t.mock.method(console, "log", () => {});
   const errors = t.mock.method(console, "error", () => {});
@@ -48,6 +48,7 @@ function setup(t, { reconcile, saveCredentials, backupIfDue, stat, notifyHangs =
   const saves = [];
   const backups = [];
   const considers = [];
+  const directs = [];
   const askerArgs = [];
   const claudeCalls = [];
   const sleeps = [];
@@ -66,7 +67,7 @@ function setup(t, { reconcile, saveCredentials, backupIfDue, stat, notifyHangs =
       stat: stat ?? (() => undefined),
       sleep: async (ms) => { sleeps.push(ms); },
       askClaude: async (o) => { claudeCalls.push(o); return "đáp"; },
-      createAsker: (o) => { askerArgs.push(o); return { consider: consider ?? ((m, r) => considers.push([m, r])), remind: remind ?? (() => true) }; },
+      createAsker: (o) => { askerArgs.push(o); return { consider: consider ?? ((m, r) => considers.push([m, r])), considerDirect: considerDirect ?? ((m) => directs.push(m)), remind: remind ?? (() => true) }; },
     },
   });
   t.after(() => bot.stop());
@@ -74,7 +75,7 @@ function setup(t, { reconcile, saveCredentials, backupIfDue, stat, notifyHangs =
   const errorLines = () => errors.mock.calls.map((c) => c.arguments.join(" "));
   return {
     bot, api, listener, store, failures, oks, exits, runs, saves, backups, heartbeats, errorLines,
-    considers, askerArgs, claudeCalls, sleeps,
+    considers, directs, askerArgs, claudeCalls, sleeps,
   };
 }
 
@@ -615,6 +616,33 @@ test("consider ném lỗi → tin sau vẫn được lưu, không notify", (t) =
   assert.equal(b.store.count(), 2);
   assert.deepEqual(b.failures, []);
   assert.doesNotMatch(b.errorLines().join("\n"), /SECRET/);
+});
+
+test("tin riêng (type 0) → considerDirect đúng một lần với tin đó, không lưu vào store, không gọi consider; tin group vẫn như cũ", (t) => {
+  const b = setup(t);
+  const pm = { ...groupMsg("p1"), type: 0 };
+  b.listener.emit("message", pm);
+  assert.deepEqual(b.directs, [pm]);
+  assert.equal(b.store.count(), 0);
+  assert.equal(b.considers.length, 0);
+  b.listener.emit("message", groupMsg("m1"));
+  assert.equal(b.directs.length, 1);
+  assert.equal(b.considers.length, 1);
+  assert.equal(b.store.count(), 1);
+});
+
+test("considerDirect ném lỗi → không notify, tin group sau vẫn được lưu", (t) => {
+  const b = setup(t, { considerDirect: () => { throw new Error("SECRET"); } });
+  b.listener.emit("message", { ...groupMsg("p1"), type: 0 });
+  b.listener.emit("message", groupMsg("m1"));
+  assert.equal(b.store.count(), 1);
+  assert.deepEqual(b.failures, []);
+  assert.doesNotMatch(b.errorLines().join("\n"), /SECRET/);
+});
+
+test("createAsker nhận sleep của bot", (t) => {
+  const b = setup(t);
+  assert.equal(typeof b.askerArgs[0].sleep, "function");
 });
 
 test("asker tạo một lần, askClaude gắn sẵn ba đường dẫn của config", async (t) => {
