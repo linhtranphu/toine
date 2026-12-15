@@ -7,6 +7,7 @@ import { describeError as realDescribeError } from "./describe-error.js";
 import { createAsker as realCreateAsker, mergeInstructions } from "./ask.js";
 import { askClaude as realAskClaude } from "./claude.js";
 import { readInstructions } from "./instructions.js";
+import { readSettings } from "./settings.js";
 import { dueSlot } from "./remind.js";
 import fs from "node:fs";
 
@@ -33,9 +34,9 @@ export function startBot({ api, store, notify, config, creds, exit, deps = {} })
   } = deps;
 
   const asker = createAsker({
-    api, store, notify, now, sleep,
+    api, store, notify, now, sleep, settings: () => readSettings(...(config.settingsPaths ?? [])),
     instructions: () => mergeInstructions(readInstructions(config.defaultInstructionsPath), readInstructions(config.instructionsPath)),
-    askClaude: (o) => askClaude({ ...o, envPath: config.envPath, configDir: config.claudeConfigDir, adminEnvPath: config.adminEnvPath }),
+    askClaude: (o) => askClaude({ ...o, envPath: config.envPath, configDir: config.claudeConfigDir, adminEnvPath: config.adminEnvPath, settingsPaths: config.settingsPaths }),
   });
 
   // zca-js gives the bot's own messages uidFrom "0"

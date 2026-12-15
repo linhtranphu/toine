@@ -652,7 +652,7 @@ test("asker tạo một lần, askClaude gắn sẵn ba đường dẫn của co
   assert.equal(o.api, b.api);
   assert.equal(o.store, b.store);
   assert.equal(await o.askClaude({ system: "s", input: "i" }), "đáp");
-  assert.deepEqual(b.claudeCalls, [{ envPath: "/d/.env", configDir: "/d/claude", adminEnvPath: "/a/.env", system: "s", input: "i" }]);
+  assert.deepEqual(b.claudeCalls, [{ envPath: "/d/.env", configDir: "/d/claude", adminEnvPath: "/a/.env", settingsPaths: undefined, system: "s", input: "i" }]);
 });
 
 // ---------- Id của chính bot ----------

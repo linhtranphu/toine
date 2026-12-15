@@ -24,7 +24,7 @@ test("đọc cấu hình hợp lệ: file .env rỗng hay còn dòng HEALTHCHECK
   loadConfig(makeTenant("rong", {}), tmp);
   makeTenant("acme", FULL);
   const c = loadConfig("acme", tmp);
-  assert.deepEqual(Object.keys(c).sort(), ["adminEnvPath", "backupDir", "claudeConfigDir", "credentialsPath", "dbPath", "defaultInstructionsPath", "dir", "envPath", "instructionsPath", "name", "qrPath", "statusPath"]);
+  assert.deepEqual(Object.keys(c).sort(), ["adminEnvPath", "backupDir", "claudeConfigDir", "credentialsPath", "dbPath", "defaultInstructionsPath", "dir", "envPath", "instructionsPath", "name", "qrPath", "settingsPaths", "statusPath"]);
   assert.equal(c.name, "acme");
   assert.equal(c.dbPath, path.join(tmp, "acme", "messages.sqlite"));
   assert.equal(c.credentialsPath, path.join(tmp, "acme", "credentials.json"));

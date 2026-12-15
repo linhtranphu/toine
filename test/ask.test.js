@@ -26,7 +26,7 @@ const question = (id, { g = "g1", uid = "u1", dName = "An", content = "@Bot SECR
 
 // a real store on a temp file; askClaude calls stay pending until the test settles them.
 // Most tests start the queue at once (defer runs inline); real: true keeps the default setImmediate.
-function setup(t, { real = false } = {}) {
+function setup(t, { real = false, settings = {} } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ask-"));
   const file = path.join(dir, "m.sqlite");
   const store = openStore(file);
@@ -49,7 +49,7 @@ function setup(t, { real = false } = {}) {
     }));
   };
   const clock = { now: NOW };
-  const b = { store, api, sent, notes, asks, clock, logs, maxInFlight: () => maxInFlight };
+  const b = { settings, store, api, sent, notes, asks, clock, logs, maxInFlight: () => maxInFlight };
   b.instructions = () => null;
   b.fetched = [];
   b.sleeps = [];
@@ -57,7 +57,7 @@ function setup(t, { real = false } = {}) {
   b.infoCalls = [];
   b.listed = 0;
   b.fetchImage = async (url) => { b.fetched.push(url); return { data: Buffer.from("IMG"), mediaType: "image/jpeg" }; };
-  b.asker = createAsker({ api, store, notify: (x) => b.notify(x), askClaude: (o) => b.askClaude(o), instructions: () => b.instructions(), fetchImage: (u) => b.fetchImage(u), newMark: () => "MARK1", now: () => clock.now, sleep: async (ms) => { if (ms === 120000) return new Promise((r) => b.timeouts.push(r)); b.sleeps.push(ms); }, ...(real ? {} : { defer: (f) => f() }) });
+  b.asker = createAsker({ settings: () => b.settings, api, store, notify: (x) => b.notify(x), askClaude: (o) => b.askClaude(o), instructions: () => b.instructions(), fetchImage: (u) => b.fetchImage(u), newMark: () => "MARK1", now: () => clock.now, sleep: async (ms) => { if (ms === 120000) return new Promise((r) => b.timeouts.push(r)); b.sleeps.push(ms); }, ...(real ? {} : { defer: (f) => f() }) });
   b.notify = notify;
   b.askClaude = askClaude;
   b.db = db;
@@ -1547,4 +1547,17 @@ test("buildExtractSystem / buildMergeSystem: có mã hàng rào, KHONG-CO, chỉ
   assert.ok(m.includes("CHỈ DẪN CỦA QUẢN TRỊ VIÊN:\nCHI-DAN-RIENG\n") && !m.includes(DEFAULT_INSTRUCTIONS));
   assert.ok(m.indexOf("QUY TẮC CỐ ĐỊNH") < m.indexOf("CHỈ DẪN CỦA QUẢN TRỊ VIÊN"));
   for (const none of [null, ""]) assert.ok(buildMergeSystem(none, "M7").includes(`CHỈ DẪN CỦA QUẢN TRỊ VIÊN:\n${DEFAULT_INSTRUCTIONS}\n`));
+});
+
+test("cấu hình: ASK_WAITING=0 → câu thứ hai nhận BUSY ngay; đổi cấu hình có hiệu lực từ tin kế tiếp, không cần tạo lại", async (t) => {
+  const b = setup(t, { settings: { ASK_WAITING: 0 } });
+  b.allow("u1", "g1");
+  const ms = [1, 2].map((i) => b.ask(question(`m${i}`, { content: `@Bot câu ${i}` })));
+  await flush();
+  assert.equal(b.asks.length, 1);
+  assert.deepEqual(b.sent, [[{ msg: BUSY, quote: ms[1].data, mentions: [] }, "g1", 1]]);
+  b.settings = { ASK_WAITING: 1 };
+  b.ask(question("m3", { content: "@Bot câu 3" }));
+  await flush();
+  assert.equal(b.sent.length, 1, "câu thứ ba được chờ");
 });

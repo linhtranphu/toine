@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import Anthropic from "@anthropic-ai/sdk";
 import { readEnvFile as readEnvFileDefault } from "./env-file.js";
+import { readSettings } from "./settings.js";
 
 export function credentialKind(value) {
   if (typeof value !== "string") return null;
@@ -90,7 +91,9 @@ export async function askClaude(opts) {
   }
 }
 
-async function askClaudeInner({ envPath, configDir, adminEnvPath, system, input, image, maxTokens = 1024, timeoutMs = 120000, deps = {} }) {
+async function askClaudeInner({ envPath, configDir, adminEnvPath, settingsPaths = [], system, input, image, maxTokens = 1024, timeoutMs, deps = {} }) {
+  const set = readSettings(...settingsPaths); // the admin page's "Cấu hình"; defaults when there is none
+  timeoutMs ??= set.CLAUDE_TIMEOUT_SEC * 1000;
   const readEnv = deps.readEnvFile ?? readEnvFileDefault;
   const env = readEnv(envPath);
   const token = env.CLAUDE_CODE_OAUTH_TOKEN?.trim();
@@ -100,7 +103,7 @@ async function askClaudeInner({ envPath, configDir, adminEnvPath, system, input,
     const bin = readEnv(adminEnvPath).CLAUDE_BIN?.trim() || "claude";
     fs.mkdirSync(configDir, { recursive: true, mode: 0o700 });
     try {
-      answer = await (deps.askClaudeCode ?? askClaudeCode)({ bin, token, configDir, model: "sonnet", input: system + "\n\n" + input, image, timeoutMs });
+      answer = await (deps.askClaudeCode ?? askClaudeCode)({ bin, token, configDir, model: set.CLAUDE_CODE_MODEL, input: system + "\n\n" + input, image, timeoutMs });
     } catch (e) {
       if (e?.code === "REJECTED" || e?.code === "TIMEOUT" || e?.code === "NOT_INSTALLED") throw e; // fixed text, set by askClaudeCode
       throw fail("FAILED", "Không gọi được Claude");
@@ -108,7 +111,7 @@ async function askClaudeInner({ envPath, configDir, adminEnvPath, system, input,
   } else if (apiKey) {
     try {
       const res = await (deps.makeClient ?? makeClientDefault)(apiKey, timeoutMs).messages.create({
-        model: "claude-haiku-5-5", max_tokens: maxTokens, system, messages: [{ role: "user", content: image ? [{ type: "image", source: { type: "base64", media_type: image.mediaType, data: image.data.toString("base64") } }, { type: "text", text: input }] : input }],
+        model: set.ANTHROPIC_MODEL, max_tokens: maxTokens, system, messages: [{ role: "user", content: image ? [{ type: "image", source: { type: "base64", media_type: image.mediaType, data: image.data.toString("base64") } }, { type: "text", text: input }] : input }],
       });
       answer = res.content.filter((b) => b.type === "text").map((b) => b.text).join("");
     } catch (e) {

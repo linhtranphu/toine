@@ -12,6 +12,7 @@ import { readAccess, saveDefault, saveGroup, readMemos, clearMemos } from "./acc
 import { STALE_MS } from "./alerts.js";
 import { ZALO_TOKEN_RE } from "./zalo-bot.js";
 import { readInstructions, writeInstructions, MAX_INSTRUCTIONS } from "./instructions.js";
+import { SETTINGS, readSettings, savedSettings, writeSettings } from "./settings.js";
 import { DEFAULT_INSTRUCTIONS } from "./ask.js";
 import { parseTimes } from "./remind.js";
 
@@ -60,6 +61,8 @@ const MESSAGES = {
   "zalobot-rejected": "Zalo không nhận token này (sai, hoặc đã bị reset). Token chưa được lưu.",
   "zalobot-network": "Không kết nối được tới Zalo để kiểm tra token. Token chưa được lưu, hãy thử lại.",
   "instructions-saved": "Đã lưu chỉ dẫn. Bot dùng chỉ dẫn mới từ câu hỏi kế tiếp.",
+  "settings-saved": "Đã lưu cấu hình. Có hiệu lực từ tin nhắn kế tiếp.",
+  "settings-failed": "Không lưu được cấu hình: có giá trị nằm ngoài khoảng cho phép.",
   "instructions-failed": "Không lưu được chỉ dẫn (tối đa 4000 ký tự).",
   "memo-cleared": "Đã xóa ghi nhớ. Ở câu hỏi kế tiếp trong group đó, bot đọc lại tin gốc (150.000 ký tự mới nhất).",
   "memo-failed": "Không xóa được ghi nhớ (bot chưa có dữ liệu, hoặc chưa khởi động lại sau khi cập nhật).",
@@ -220,15 +223,15 @@ const page = (title, body) => `<!doctype html>
 ${body}
 </body></html>`;
 
-// Signed-in pages: top bar with the two top-level places and the logout button. at: "bots" or "general".
+// Signed-in pages: top bar with the top-level places and the logout button. at: "bots", "general" or "settings".
 const shell = (body, at = "bots") => `<header><div class="bar"><span class="brand">Toine<span class="wide"> · Quản trị bot</span></span>
-<nav aria-label="Trang"><a href="/admin"${at === "bots" ? ' aria-current="page"' : ""}>Bot</a><a href="/admin/instructions"${at === "general" ? ' aria-current="page"' : ""}>Chỉ dẫn chung</a></nav>
+<nav aria-label="Trang"><a href="/admin"${at === "bots" ? ' aria-current="page"' : ""}>Bot</a><a href="/admin/instructions"${at === "general" ? ' aria-current="page"' : ""}>Chỉ dẫn chung</a><a href="/admin/settings"${at === "settings" ? ' aria-current="page"' : ""}>Cấu hình</a></nav>
 <form method="post" action="/admin/logout"><button>Đăng xuất</button></form></div></header>
 <main>
 ${body}
 </main>`;
 
-const OK_MSGS = new Set(["added", "claude-saved", "qr-created", "confirmed", "cancelled", "restarted", "started", "deleted", "access-saved", "alert-code", "alert-off", "alert-on", "instructions-saved", "memo-cleared", "zalobot-saved"]);
+const OK_MSGS = new Set(["added", "claude-saved", "qr-created", "confirmed", "cancelled", "restarted", "started", "deleted", "access-saved", "alert-code", "alert-off", "alert-on", "instructions-saved", "settings-saved", "memo-cleared", "zalobot-saved"]);
 const notice = (msg) => (Object.hasOwn(MESSAGES, msg) ? `<p id="msg" class="notice ${OK_MSGS.has(msg) ? "ok" : "err"}" role="status">${esc(MESSAGES[msg])}</p>\n` : "");
 
 const loginPage = (msg) => page("Đăng nhập admin", `<div class="login"><div class="card">
@@ -301,7 +304,7 @@ ${alertsEnabled() ? `<div class="sec"><h3>Cảnh báo Zalo</h3><div data-part="a
 <div class="row"><form method="post" action="${action("alertcode")}"><button>Tạo mã cảnh báo</button></form>
 ${t.alert.chatId ? `<form method="post" action="${action("alerttoggle")}"><input type="hidden" name="off" value="${t.alert.off ? "0" : "1"}"><button>${t.alert.off ? "Bật cảnh báo" : "Tắt cảnh báo"}</button></form>` : ""}</div></div>` : ""}
 <div class="sec"><h3>Trả lời trong group</h3><span class="muted">Ai được hỏi và group nào được đọc ảnh, bot đang nhớ gì, bot trả lời theo chỉ dẫn nào.</span>
-<div class="row"><a class="btn" href="${action("access")}">Quyền hỏi</a> <a class="btn" href="${action("memos")}">Ghi nhớ</a> <a class="btn" href="${action("instructions")}">Chỉ dẫn${readInstructions(path.join(dataDir, t.name, "instructions.txt")) ? " (riêng)" : ""}</a></div></div>
+<div class="row"><a class="btn" href="${action("access")}">Quyền hỏi</a> <a class="btn" href="${action("memos")}">Ghi nhớ</a> <a class="btn" href="${action("instructions")}">Chỉ dẫn${readInstructions(path.join(dataDir, t.name, "instructions.txt")) ? " (riêng)" : ""}</a> <a class="btn" href="${action("settings")}">Cấu hình${Object.keys(savedSettings(path.join(dataDir, t.name, "settings.json"))).length ? " (riêng)" : ""}</a></div></div>
 </div>
 <details class="danger"><summary>Xóa bot này</summary>
 <form method="post" action="${action("delete")}" class="row"><input type="text" name="confirm" placeholder="gõ tên bot để xóa" aria-label="Gõ tên bot để xóa" required autocomplete="off"> <button class="danger">Xóa bot</button></form></details>
@@ -341,7 +344,7 @@ setInterval(async () => {
   };
 
   // Head of a bot's page: back link, title, and the bot's three pages as tabs. n is the escaped name.
-  const TABS = [["access", "Quyền hỏi"], ["memos", "Ghi nhớ"], ["instructions", "Chỉ dẫn"]];
+  const TABS = [["access", "Quyền hỏi"], ["memos", "Ghi nhớ"], ["instructions", "Chỉ dẫn"], ["settings", "Cấu hình"]];
   const botHead = (n, at, msg) => `<p class="back"><a href="/admin">← Danh sách bot</a></p>
 <h1>${TABS.find((x) => x[0] === at)[1]} — ${n}</h1>
 <nav class="tabs" aria-label="Trang của bot">${TABS.map(([k, label]) => `<a href="/admin/tenants/${n}/${k}"${k === at ? ' aria-current="page"' : ""}>${label}</a>`).join("")}</nav>
@@ -401,9 +404,20 @@ ${body}`));
 ${inEffect}`, name ? "bots" : "general"));
   };
 
+  // name null: the general settings, used for whatever a bot's own leave out.
+  const settingsFile = (name) => (name ? path.join(dataDir, name, "settings.json") : path.join(dataDir, "settings.json"));
+  const settingsPage = (name, msg) => {
+    const now = savedSettings(settingsFile(name));
+    const base = name ? readSettings(settingsFile(null)) : readSettings(); // what an empty box falls back to
+    return page("Cấu hình", shell(`${name ? botHead(esc(name), "settings", msg) : `<h1>Cấu hình chung cho mọi bot</h1>\n${notice(msg)}`}<p class="muted">${name ? "Cấu hình riêng của bot này. Ô để trống thì bot dùng cấu hình chung (giá trị mờ trong ô)." : "Dùng cho mọi bot không có cấu hình riêng ở ô tương ứng. Ô để trống thì dùng giá trị mặc định."} Có hiệu lực từ tin nhắn kế tiếp, không cần khởi động lại.</p>
+<div class="card"><form method="post" action="${name ? `/admin/tenants/${esc(name)}/settings` : "/admin/settings"}" class="stack">
+${SETTINGS.map(([k, def, label, min, max]) => `<label>${label} <small class="muted">(mặc định ${def}${typeof def === "string" ? "" : `; từ ${min} đến ${max}`})</small><input type="text" name="${k}" value="${esc(String(now[k] ?? ""))}" placeholder="${esc(String(base[k]))}" ${typeof def === "string" ? 'maxlength="64" spellcheck="false" autocapitalize="none"' : 'inputmode="numeric" maxlength="9"'} autocomplete="off"></label>`).join("\n")}
+<div><button class="primary">Lưu</button></div></form></div>`, name ? "bots" : "settings"));
+  };
+
   async function post(req, res, p) {
-    const t = /^\/admin\/tenants\/([^/]+)\/(claude|qr|confirm|restart|delete|newlink|alertcode|alerttoggle|instructions|forget|access\/default|access\/group)$/.exec(p);
-    if (!t && !["/admin/login", "/admin/logout", "/admin/tenants", "/admin/instructions", "/admin/zalobot"].includes(p)) return send(res, 404);
+    const t = /^\/admin\/tenants\/([^/]+)\/(claude|qr|confirm|restart|delete|newlink|alertcode|alerttoggle|instructions|settings|forget|access\/default|access\/group)$/.exec(p);
+    if (!t && !["/admin/login", "/admin/logout", "/admin/tenants", "/admin/instructions", "/admin/settings", "/admin/zalobot"].includes(p)) return send(res, 404);
     const sid = sidOf(req);
     if (p !== "/admin/login" && !auth.check(sid)) return redirect(res);
     const name = t ? tenantFrom(t[1]) : null;
@@ -422,6 +436,14 @@ ${inEffect}`, name ? "bots" : "general"));
     if (p === "/admin/logout") {
       auth.logout(sid);
       return redirect(res, null, { "Set-Cookie": `sid=; ${COOKIE}; Max-Age=0` });
+    }
+    if (p.endsWith("/settings")) {
+      let ok = true;
+      try { writeSettings(settingsFile(name), (k) => form.get(k)); } catch (e) {
+        if (e?.message !== "sai") console.error(describeError(e));
+        ok = false;
+      }
+      return send(res, 303, { Location: `${name ? `/admin/tenants/${name}/settings` : "/admin/settings"}?msg=${ok ? "settings-saved" : "settings-failed"}` });
     }
     if (isInstructions) {
       let ok = true;
@@ -595,6 +617,13 @@ ${inEffect}`, name ? "bots" : "general"));
       if (!auth.check(sidOf(req))) return send(res, 401);
       const body = JSON.stringify(sessions.status().map(({ token, ...s }) => s));
       return send(res, 200, { "Content-Type": "application/json" }, body);
+    }
+    const set = /^\/admin(?:\/tenants\/([^/]+))?\/settings$/.exec(p);
+    if (set) {
+      if (!auth.check(sidOf(req))) return redirect(res);
+      const name = set[1] === undefined ? null : tenantFrom(set[1]);
+      if (set[1] !== undefined && !name) return send(res, 404);
+      return send(res, 200, HTML, settingsPage(name, new URLSearchParams(query).get("msg")));
     }
     const ins = /^\/admin(?:\/tenants\/([^/]+))?\/instructions$/.exec(p);
     if (ins) {

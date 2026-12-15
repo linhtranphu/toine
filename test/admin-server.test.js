@@ -1194,3 +1194,37 @@ test("bố cục: mỗi bot một thẻ chia mục theo công năng; thanh đi�
   const general = (await s.call("GET", "/admin/instructions", { cookie })).text;
   assert.ok(general.includes('<a href="/admin/instructions" aria-current="page">Chỉ dẫn chung</a>') && !general.includes('class="tabs"'));
 });
+
+test("cấu hình: cần đăng nhập; lưu vào settings.json, ô trống là mặc định; giá trị sai → không lưu gì", async (t) => {
+  const s = await setup(t);
+  const file = path.join(s.dataDir, "settings.json");
+  assert.equal((await s.call("GET", "/admin/settings")).location, "/admin");
+  assert.equal((await s.call("POST", "/admin/settings", { form: { ASK_RAW_DAYS: "7" } })).location, "/admin");
+  assert.ok(!fs.existsSync(file));
+  const cookie = await s.login();
+  let page = (await s.call("GET", "/admin/settings", { cookie })).text;
+  assert.ok(page.includes('<a href="/admin/settings" aria-current="page">Cấu hình</a>'));
+  assert.ok(page.includes('name="ASK_CONTEXT_CHARS" value="" placeholder="150000"') && page.includes('name="CLAUDE_CODE_MODEL" value="" placeholder="sonnet"'));
+  assert.equal((await s.call("POST", "/admin/settings", { cookie, form: { ASK_RAW_DAYS: "7", ASK_CONTEXT_CHARS: " ", CLAUDE_CODE_MODEL: "opus" } })).location, "/admin/settings?msg=settings-saved");
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), { ASK_RAW_DAYS: 7, CLAUDE_CODE_MODEL: "opus" });
+  page = (await s.call("GET", "/admin/settings?msg=settings-saved", { cookie })).text;
+  assert.ok(page.includes('name="ASK_RAW_DAYS" value="7"') && page.includes('name="ASK_CONTEXT_CHARS" value="" placeholder="150000"') && page.includes("Đã lưu cấu hình"));
+  for (const bad of [{ ASK_RAW_DAYS: "0" }, { ASK_RAW_DAYS: "abc" }, { ASK_WAITING: "21" }, { CLAUDE_CODE_MODEL: "--evil" }, { ANTHROPIC_MODEL: "<b>" }])
+    assert.equal((await s.call("POST", "/admin/settings", { cookie, form: { ASK_MAX_AGE_MIN: "9", ...bad } })).location, "/admin/settings?msg=settings-failed");
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), { ASK_RAW_DAYS: 7, CLAUDE_CODE_MODEL: "opus" });
+
+  // per bot: its own file; an empty box shows the general value it falls back to
+  addTenant(s.dataDir, "lan", HC);
+  const own = path.join(s.dataDir, "lan", "settings.json");
+  assert.equal((await s.call("GET", "/admin/tenants/lan/settings")).location, "/admin");
+  assert.equal((await s.call("GET", "/admin/tenants/khong-co/settings", { cookie })).status, 404);
+  page = (await s.call("GET", "/admin/tenants/lan/settings", { cookie })).text;
+  assert.ok(page.includes('name="ASK_RAW_DAYS" value="" placeholder="7"') && page.includes('name="DM_MAX_GROUPS" value="" placeholder="30"'));
+  assert.equal((await s.call("POST", "/admin/tenants/lan/settings", { cookie, form: { DM_MAX_GROUPS: "5" } })).location, "/admin/tenants/lan/settings?msg=settings-saved");
+  assert.deepEqual(JSON.parse(fs.readFileSync(own, "utf8")), { DM_MAX_GROUPS: 5 });
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), { ASK_RAW_DAYS: 7, CLAUDE_CODE_MODEL: "opus" }, "cấu hình chung không đổi");
+  page = (await s.call("GET", "/admin/tenants/lan/settings", { cookie })).text;
+  assert.ok(page.includes('name="DM_MAX_GROUPS" value="5" placeholder="30"'));
+  assert.ok((await s.dashboard(cookie)).includes('<a class="btn" href="/admin/tenants/lan/settings">Cấu hình (riêng)</a>'));
+  assert.equal((await s.call("POST", "/admin/tenants/lan/settings", { cookie, form: { DM_MAX_GROUPS: "0" } })).location, "/admin/tenants/lan/settings?msg=settings-failed");
+});

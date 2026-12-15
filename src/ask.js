@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { reminderCommand } from "./remind.js";
+import { readSettings } from "./settings.js";
 
 // What a bot does when the operator gave it no instructions and there is no general instructions file either.
 export const DEFAULT_INSTRUCTIONS = `Trả lời bằng tiếng Việt, như một thư ký báo cáo cho sếp: đi thẳng vào nội dung, không mở bài, không kể lại diễn biến trao đổi, không lời chào hay câu kết.
@@ -120,18 +121,12 @@ const NOTES = {
 const NONE = "KHONG-CO"; // what an extract answers when its group has nothing on the question
 export const DIRECT_NO_GROUPS = "Bạn chưa ở group nào có bot.";
 const LIST_FAIL = "lỗi khi lấy danh sách group";
-const LIST_TIMEOUT = 120000; // a Zalo lookup that never settles must not hold the private-question slot forever
-const MAX_DIRECT_GROUPS = 30; // shortcut: a hard cap, the newest groups win; raise it when someone is in more groups
 const MAX_EXTRACT = 2000;
 const MAX_DIRECT_REPLY = 8000; // characters of the merged answer, before the trailer lines
 const MAX_PART = 2000; // characters of one private message sent
 const INFO_BATCH = 20; // groups per getGroupInfo call, with INFO_PAUSE between calls, as refreshNames in bot.js does
 const INFO_PAUSE = 1500;
-const MAX_AGE = 300000;
-const RAW_MS = 3 * 86400000; // compaction leaves messages newer than this as written, as far as they fit MAX_CONTEXT
 const MAX_MEMO = 8000;
-const MAX_CONTEXT = 150000; // characters of messages sent with a question; more than this not yet in the memo triggers a compaction
-const MAX_WAITING = 3;
 const MAX_REPLY = 2000;
 const MAX_PARTS = 10; // one Zalo message per person; anything beyond goes into the last message
 
@@ -146,7 +141,7 @@ const stamp = (ts) => {
 const clean = (s) => s.replace(/[\p{Cc}\u2028\u2029]/gu, " ");
 const nameOf = (s) => (s == null ? "?" : clean(String(s)));
 // Where the newest lines that fit MAX_CONTEXT, joining newlines included, start: the oldest are dropped first.
-const fitFrom = (lines) => {
+const fitFrom = (lines, MAX_CONTEXT) => {
   let start = lines.length;
   for (let total = -1; start > 0 && total + 1 + lines[start - 1].length <= MAX_CONTEXT; start--) total += 1 + lines[start - 1].length;
   return start;
@@ -167,7 +162,17 @@ function chunks(text, max) {
 
 // consider() is sync and never throws; every promise it starts ends in a catch.
 // instructions(): the operator's text for this bot, or null for the built-in default; read at every question.
-export function createAsker({ api, store, notify, askClaude, instructions = () => null, fetchImage = fetchZaloImage, newMark = () => crypto.randomBytes(8).toString("hex"), now = Date.now, defer = setImmediate, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
+export function createAsker({ api, store, notify, askClaude, instructions = () => null, fetchImage = fetchZaloImage, newMark = () => crypto.randomBytes(8).toString("hex"), now = Date.now, defer = setImmediate, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), settings = () => readSettings() }) {
+  // settings(): what the operator set on the admin page; read again at every message, so a change needs no restart.
+  let MAX_CONTEXT, RAW_DAYS, RAW_MS, MAX_WAITING, MAX_AGE, MAX_DIRECT_GROUPS, LIST_TIMEOUT;
+  const refresh = () => {
+    const s = { ...readSettings(), ...settings() };
+    ({ ASK_CONTEXT_CHARS: MAX_CONTEXT, ASK_RAW_DAYS: RAW_DAYS, ASK_WAITING: MAX_WAITING, DM_MAX_GROUPS: MAX_DIRECT_GROUPS } = s);
+    RAW_MS = RAW_DAYS * 86400000;
+    MAX_AGE = s.ASK_MAX_AGE_MIN * 60000;
+    LIST_TIMEOUT = s.DM_LIST_TIMEOUT_SEC * 1000;
+  };
+  refresh();
   const waiting = [];
   let running = false;
   const seenDirect = new Map(); // private message id → when it arrived: Zalo may deliver one twice, and these are not stored
@@ -333,7 +338,7 @@ export function createAsker({ api, store, notify, askClaude, instructions = () =
       rows = store.recentTexts(msg.threadId, memo ? memo.upto_ts + 1 : 0);
       const lines = rows
         .map((r) => `[${stamp(r.ts)}] ${who(r.sender_id, r.sender_name)}: ${clean(String(r.text))}`);
-      start = fitFrom(lines);
+      start = fitFrom(lines, MAX_CONTEXT);
       const mark = newMark();
       let own = null;
       try { own = instructions(); } catch { /* unreadable: the built-in default */ }
@@ -391,7 +396,7 @@ export function createAsker({ api, store, notify, askClaude, instructions = () =
     const lines = rows.map((r) => `[${stamp(r.ts)}] ${nameOf(r.sender_name)}: ${clean(String(r.text))}`);
     const me = store.senders(group.id).find((s) => String(s.sender_id) === uid);
     const who = me ? nameOf(me.sender_name) : `${dName} (chưa nhắn tin nào trong group này)`;
-    return `Tin nhắn của một group, từ cũ đến mới:\n<<<TIN-NHAN ${mark}>>>\nTên group: ${group.name}\n${memo ? `Ghi nhớ về các tin cũ hơn (đến ${stamp(memo.upto_ts)}):\n${memo.text}\nCác tin từ sau đó:\n` : ""}${lines.slice(fitFrom(lines)).join("\n")}\n<<<HET-TIN-NHAN ${mark}>>>`
+    return `Tin nhắn của một group, từ cũ đến mới:\n<<<TIN-NHAN ${mark}>>>\nTên group: ${group.name}\n${memo ? `Ghi nhớ về các tin cũ hơn (đến ${stamp(memo.upto_ts)}):\n${memo.text}\nCác tin từ sau đó:\n` : ""}${lines.slice(fitFrom(lines, MAX_CONTEXT)).join("\n")}\n<<<HET-TIN-NHAN ${mark}>>>`
       + `\n\nNgười hỏi: ${who}\nCâu hỏi: ${question}`;
   }
 
@@ -422,7 +427,7 @@ export function createAsker({ api, store, notify, askClaude, instructions = () =
       total > MAX_DIRECT_GROUPS && `Chỉ đọc ${MAX_DIRECT_GROUPS} group có tin mới nhất trong số ${total}.`,
       failed.length && `Chưa đọc được: ${failed.join(", ")}`,
       unknown && `Không kiểm tra được thành viên của ${unknown} group.`, // no names: the asker may not be in these groups
-      unfolded.length && `Có thể thiếu tin cũ hơn 3 ngày: ${unfolded.join(", ")}`,
+      unfolded.length && `Có thể thiếu tin cũ hơn ${RAW_DAYS} ngày: ${unfolded.join(", ")}`,
     ].filter(Boolean);
     const send = async (text) => { for (const part of chunks(text, MAX_PART)) await say(to, part); }; // in order, one at a time
     if (mine.length === 0) return send([DIRECT_NO_GROUPS, ...trailer()].join("\n"));
@@ -501,6 +506,7 @@ export function createAsker({ api, store, notify, askClaude, instructions = () =
   return {
     // Queues a scheduled reminder for the group; false when the queue is full (the caller tries again at its next tick).
     remind(groupId) {
+      refresh();
       if (waiting.length + (running ? 1 : 0) > MAX_WAITING) return false;
       waiting.push({ msg: { threadId: groupId }, row: null, question: REMIND_QUESTION });
       defer(pump);
@@ -511,6 +517,7 @@ export function createAsker({ api, store, notify, askClaude, instructions = () =
     // Sync, never throws; every promise it starts ends in a catch.
     considerDirect(msg) {
       try {
+        refresh();
         const d = msg.data;
         const uid = String(d.uidFrom);
         const ts = Number(d.ts);
@@ -527,6 +534,7 @@ export function createAsker({ api, store, notify, askClaude, instructions = () =
     },
     consider(msg, row) {
       try {
+        refresh();
         const question = questionOf(msg, row);
         if (question === null || command(msg, question)) return;
         if (waiting.length + (running ? 1 : 0) > MAX_WAITING) return void reply(msg, BUSY);

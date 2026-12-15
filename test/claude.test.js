@@ -331,3 +331,22 @@ test("askClaudeCode có ảnh: ảnh đi qua stdin dạng stream-json, công c�
     await assert.rejects(ask(bad.spawn, { image }), (e) => e.code === "FAILED" && !e.message.includes("x"));
   }
 });
+
+test("askClaude: model và thời hạn lấy từ settings.json; cấu hình riêng của bot thắng cấu hình chung; không có file thì dùng mặc định", async () => {
+  let seen;
+  const code = { askClaudeCode: async (a) => { seen = a; return "x"; } };
+  const p = setup(proEnv);
+  const settingsPath = path.join(path.dirname(p.envPath), "settings.json");
+  const own = path.join(path.dirname(p.envPath), "own.json"), settingsPaths = [own, settingsPath];
+  await run(p, code, { settingsPaths });
+  assert.deepEqual([seen.model, seen.timeoutMs], ["sonnet", 120000]);
+  fs.writeFileSync(settingsPath, JSON.stringify({ CLAUDE_CODE_MODEL: "opus", CLAUDE_TIMEOUT_SEC: 300, ANTHROPIC_MODEL: "claude-sonnet-5-5" }));
+  await run(p, code, { settingsPaths });
+  assert.deepEqual([seen.model, seen.timeoutMs], ["opus", 300000]);
+  fs.writeFileSync(own, JSON.stringify({ CLAUDE_CODE_MODEL: "haiku", CLAUDE_TIMEOUT_SEC: "sai" }));
+  await run(p, code, { settingsPaths });
+  assert.deepEqual([seen.model, seen.timeoutMs], ["haiku", 300000], "riêng thắng chung; giá trị riêng sai thì lấy chung");
+  let body;
+  await run({ ...setup(apiEnv), settingsPaths: [settingsPath] }, { makeClient: () => apiClient(async (b) => { body = b; return { content: [{ type: "text", text: "x" }] }; }) });
+  assert.equal(body.model, "claude-sonnet-5-5");
+});

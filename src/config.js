@@ -15,6 +15,7 @@ export function loadConfig(tenantName, dataDir = process.env.DATA_DIR ?? "tenant
     envPath,
     claudeConfigDir: path.resolve(dir, "claude"),
     adminEnvPath: path.join(dataDir, "admin.env"),
+    settingsPaths: [path.join(dir, "settings.json"), path.join(dataDir, "settings.json")], // the bot's own, then the general one
     dbPath: path.join(dir, "messages.sqlite"),
     credentialsPath: path.join(dir, "credentials.json"),
     qrPath: path.join(dir, "qr.png"),

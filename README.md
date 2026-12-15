@@ -157,6 +157,10 @@ Giới hạn: việc theo dõi nằm trong tiến trình admin, nên admin dừn
 
 Trên máy có Claude Code, đăng nhập bằng tài khoản Pro rồi chạy `claude setup-token`. Token bắt đầu bằng `sk-ant-oat`, hiệu lực một năm. Chỉ dán token vào trang admin, không gửi qua chat hay lưu ở nơi khác.
 
+### Cấu hình (giới hạn và model)
+
+Trang admin có mục "Cấu hình" ở thanh trên cùng: số ký tự tin nhắn gửi kèm một câu hỏi (mặc định 150000), số ngày tin nhắn được giữ nguyên văn (3), số câu được chờ (3), tuổi tối đa của một câu hỏi (5 phút), số group một câu hỏi qua tin nhắn riêng đọc (30), thời hạn lấy danh sách group (120 giây), thời hạn một lần gọi Claude (120 giây) và model cho token Claude Code (`sonnet`) hay API key (`claude-haiku-5-5`). Mục này là cấu hình chung. Mỗi bot còn có tab "Cấu hình" riêng: ô nào bot có giá trị riêng thì bot dùng giá trị đó, ô để trống thì lấy cấu hình chung, cấu hình chung cũng trống thì dùng mặc định. Thay đổi có hiệu lực từ tin nhắn kế tiếp, không cần khởi động lại. Trang lưu vào `${DATA_DIR:-tenants}/settings.json` (chung) và `${DATA_DIR:-tenants}/<tên>/settings.json` (riêng); không cần sửa các file này bằng tay.
+
 ### `CLAUDE_BIN`
 
 Mặc định trang gọi `claude`. Bot cũng đọc `CLAUDE_BIN` từ `${DATA_DIR:-tenants}/admin.env` mỗi lần trả lời một câu hỏi (không chỉ trang admin dùng). Nếu Claude Code chạy trong `proot-distro` trên Termux, viết một script wrapper chạy `claude` trong đó rồi đặt `CLAUDE_BIN` là đường dẫn script. Wrapper phải chuyển nguyên biến môi trường (token nằm trong `CLAUDE_CODE_OAUTH_TOKEN`, thư mục cấu hình trong `CLAUDE_CONFIG_DIR`) vào bên trong, và không được đặt token lên dòng lệnh (ai xem danh sách tiến trình cũng đọc được).
