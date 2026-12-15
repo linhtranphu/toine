@@ -1,5 +1,5 @@
 // The admin process's only access to a bot's messages.sqlite. The bot owns the schema (openStore): this file never creates the
-// file or a table, only SELECTs from messages/groups/permissions, INSERTs/DELETEs in permissions and image_groups, and SELECTs/DELETEs in memos, one short connection per call.
+// file or a table, only SELECTs from messages/groups/permissions, INSERTs/DELETEs in permissions and image_groups, writes of reminders.times, and SELECTs/DELETEs in memos, one short connection per call.
 import fs from "node:fs";
 import { pathToFileURL } from "node:url";
 import { DatabaseSync } from "node:sqlite";
@@ -38,11 +38,15 @@ export function readAccess(dbPath, { Database } = {}) {
     const people = db.prepare(newest("sender_id")).all().map((r) => ({ id: r.id, name: r.name, isDefault: allowed.has(`*\n${r.id}`) }));
     const groups = db.prepare(`SELECT m.group_id AS id, g.name AS name FROM (SELECT DISTINCT group_id FROM messages WHERE group_id IS NOT NULL) m
       LEFT JOIN groups g ON g.group_id = m.group_id ORDER BY g.name IS NULL, g.name, m.group_id`).all()
-      .map((r) => ({ id: r.id, name: r.name, members: [], images: false }));
+      .map((r) => ({ id: r.id, name: r.name, members: [], images: false, times: [] }));
     try { // a store from before image_groups existed: every group is off
       const on = new Set(db.prepare("SELECT group_id FROM image_groups").all().map((r) => r.group_id));
       for (const g of groups) g.images = on.has(g.id);
     } catch { /* off */ }
+    try { // a store from before reminders existed: no group has any
+      const times = new Map(db.prepare("SELECT group_id, times FROM reminders").all().map((r) => [r.group_id, r.times.split(",")]));
+      for (const g of groups) g.times = times.get(g.id) ?? [];
+    } catch { /* none */ }
     const byId = new Map(groups.map((g) => [g.id, g]));
     for (const r of db.prepare(newest("group_id, sender_id")).all()) {
       byId.get(r.group_id)?.members.push({ id: r.id, name: r.name, allowed: allowed.has(`${r.group_id}\n${r.id}`) });
@@ -57,7 +61,8 @@ export function readAccess(dbPath, { Database } = {}) {
 // Replaces every permission row of groupKey ('*' = default askers) with userIds.
 // Refuses, writing nothing, unless the group is in messages and every id is a sender there (any group for '*').
 // images (a boolean, groups only): whether the group's photos may be read on request; undefined leaves it as it is.
-function replace(dbPath, groupKey, userIds, images) {
+// times (groups only): the group's reminder times, already checked by parseTimes, [] for none; undefined leaves them as they are.
+function replace(dbPath, groupKey, userIds, images, times) {
   if (userIds.length > MAX_IDS) return false;
   const db = open(dbPath, false);
   if (!db) return false;
@@ -78,6 +83,11 @@ function replace(dbPath, groupKey, userIds, images) {
       if (images !== undefined) {
         db.prepare("DELETE FROM image_groups WHERE group_id = ?").run(groupKey);
         if (images) db.prepare("INSERT INTO image_groups (group_id) VALUES (?)").run(groupKey);
+      }
+      if (times !== undefined) {
+        if (times.length) db.prepare(`INSERT INTO reminders (group_id, times) VALUES (?, ?)
+          ON CONFLICT (group_id) DO UPDATE SET times = excluded.times`).run(groupKey, times.join(","));
+        else db.prepare("DELETE FROM reminders WHERE group_id = ?").run(groupKey);
       }
       db.exec("COMMIT");
       return true;
@@ -113,4 +123,4 @@ export function clearMemos(dbPath, groupId) {
 
 export const saveDefault = (dbPath, userIds) => replace(dbPath, "*", userIds);
 
-export const saveGroup = (dbPath, groupId, userIds, images) => groupId !== "*" && replace(dbPath, groupId, userIds, images);
+export const saveGroup = (dbPath, groupId, userIds, images, times) => groupId !== "*" && replace(dbPath, groupId, userIds, images, times);

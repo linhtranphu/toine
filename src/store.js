@@ -45,6 +45,7 @@ export function openStore(dbPath) {
     CREATE TABLE IF NOT EXISTS groups (group_id TEXT PRIMARY KEY, name TEXT, updated_ts INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS image_groups (group_id TEXT PRIMARY KEY);
     CREATE TABLE IF NOT EXISTS memos (group_id TEXT PRIMARY KEY, text TEXT NOT NULL, upto_ts INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS reminders (group_id TEXT PRIMARY KEY, times TEXT NOT NULL, last_slot TEXT);
   `);
   const insert = db.prepare(`INSERT OR IGNORE INTO messages
     (group_id, msg_id, sender_id, sender_name, ts, type, text, raw, source)
@@ -71,6 +72,12 @@ export function openStore(dbPath) {
   const getMemo = db.prepare("SELECT text, upto_ts FROM memos WHERE group_id = ?");
   const putMemo = db.prepare(`INSERT INTO memos (group_id, text, upto_ts) VALUES (?, ?, ?)
     ON CONFLICT (group_id) DO UPDATE SET text = excluded.text, upto_ts = excluded.upto_ts`);
+  const getTimes = db.prepare("SELECT times FROM reminders WHERE group_id = ?");
+  const putTimes = db.prepare(`INSERT INTO reminders (group_id, times) VALUES (?, ?)
+    ON CONFLICT (group_id) DO UPDATE SET times = excluded.times`);
+  const dropTimes = db.prepare("DELETE FROM reminders WHERE group_id = ?");
+  const allReminders = db.prepare("SELECT group_id, times, last_slot FROM reminders");
+  const putSlot = db.prepare("UPDATE reminders SET last_slot = ? WHERE group_id = ?");
 
   return {
     save(r, source) {
@@ -95,6 +102,12 @@ export function openStore(dbPath) {
     // What the bot remembers of the group's messages up to upto_ts (see fold in ask.js): { text, upto_ts } or null.
     memo(groupId) { const r = getMemo.get(groupId); return r ? { ...r } : null; },
     setMemo(groupId, text, uptoTs) { putMemo.run(groupId, text, uptoTs); },
+    // Times of day ("HH:MM", Vietnam time) at which the bot reminds the group of what each member still has to do; [] for none.
+    reminderTimes(groupId) { return getTimes.get(groupId)?.times.split(",") ?? []; },
+    setReminderTimes(groupId, times) { if (times.length) putTimes.run(groupId, times.join(",")); else dropTimes.run(groupId); },
+    // [{ group_id, times: [...], last_slot }]: last_slot is the latest reminder sent ("YYYY-MM-DD HH:MM"), see dueSlot in remind.js.
+    reminders() { return allReminders.all().map((r) => ({ group_id: r.group_id, times: r.times.split(","), last_slot: r.last_slot })); },
+    markReminded(groupId, slot) { putSlot.run(slot, groupId); },
     staleGroups(groupIds, olderThanTs) {
       return groupIds.filter((id) => (groupTs.get(id)?.updated_ts ?? -Infinity) < olderThanTs);
     },

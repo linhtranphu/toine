@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { reminderCommand } from "./remind.js";
 
 // What a bot does when the operator gave it no instructions and there is no general instructions file either.
 export const DEFAULT_INSTRUCTIONS = `Trả lời bằng tiếng Việt, như một thư ký báo cáo cho sếp: đi thẳng vào nội dung, không mở bài, không kể lại diễn biến trao đổi, không lời chào hay câu kết.
@@ -73,6 +74,12 @@ export const SORRY = "Bot chưa trả lời được, hãy thử lại sau.";
 export const NO_CLAUDE = "Bot chưa được cấu hình Claude.";
 
 const DEFAULT_QUESTION = "Tôi đang cần làm gì?";
+// What a scheduled reminder asks Claude; NOTHING back means no one has anything left to do, and the group gets no message.
+const NOTHING = "KHONG-CO-VIEC";
+export const REMIND_QUESTION = `Đến giờ nhắc việc. Với mỗi thành viên còn việc dang dở, viết một đoạn riêng tag người đó, nêu việc người đó còn phải làm và hạn (nếu có). Chỉ nêu người còn việc. Nếu không ai còn việc dang dở thì chỉ trả lời đúng: ${NOTHING}`;
+const REMIND_FAIL = "không lưu được giờ nhắc";
+// Reminder commands only set times: the reminder is always the summary of each member's open tasks.
+export const REMIND_HELP = "Lệnh nhắc chỉ đặt giờ, nội dung luôn là tổng hợp việc của từng thành viên. Ví dụ: đặt nhắc 8h30, 17h (tối đa 6 mốc) / giờ nhắc / tắt nhắc";
 const SEND_FAIL = "không gửi được câu trả lời";
 const ASK_FAIL = "lỗi khi hỏi Claude";
 const FOLD_FAIL = "lỗi khi ghi nhớ tin cũ";
@@ -185,9 +192,13 @@ export function createAsker({ api, store, notify, askClaude, instructions = () =
     store.setMemo(groupId, text, upto);
   }
 
+  // A job without row is a scheduled reminder (msg is then only { threadId }): nobody asked, nothing is quoted, and a failure
+  // goes to the operator alone, never into the group.
   async function answer({ msg, row, question }) {
-    if (!store.canAsk(String(msg.data.uidFrom), msg.threadId)) return; // revoked while waiting: still no reply
-    if (now() - row.ts > MAX_AGE) return reply(msg, BUSY);
+    const auto = !row;
+    const fail = (text) => (auto ? undefined : reply(msg, text));
+    if (!auto && !store.canAsk(String(msg.data.uidFrom), msg.threadId)) return; // revoked while waiting: still no reply
+    if (!auto && now() - row.ts > MAX_AGE) return reply(msg, BUSY);
     let text;
     let memo;
     let rows;
@@ -210,7 +221,7 @@ export function createAsker({ api, store, notify, askClaude, instructions = () =
       const who = (id, name) => (codeOf.has(String(id)) ? `${nameOf(name)} (${codeOf.get(String(id))})` : nameOf(name));
       // A photo is read only here: the question replies to it, and the operator switched photo reading on for this group.
       let photoLine = "";
-      const photo = photoOf(msg);
+      const photo = auto ? null : photoOf(msg);
       if (photo && store.canReadImages(msg.threadId)) {
         let seen = store.textOf(msg.threadId, photo.msgId);
         if (!seen) {
@@ -218,7 +229,7 @@ export function createAsker({ api, store, notify, askClaude, instructions = () =
             const image = await fetchImage(photo.url);
             seen = IMAGE_TAG + clean(Array.from(await askClaude({ system: OCR_SYSTEM, input: "Đọc ảnh đính kèm.", image, maxTokens: 2000 })).slice(0, MAX_IMAGE_TEXT).join("")).trim();
           } catch (e) {
-            if (e?.code === "NO_CREDENTIAL") return reply(msg, NO_CLAUDE);
+            if (e?.code === "NO_CREDENTIAL") return fail(NO_CLAUDE);
             tell(IMAGE_FAIL);
             return reply(msg, NO_IMAGE);
           }
@@ -238,16 +249,17 @@ export function createAsker({ api, store, notify, askClaude, instructions = () =
       try { own = instructions(); } catch { /* unreadable: the built-in default */ }
       const members = [...people].map(([code, p]) => `${p.name} (${code})`).join(", ");
       const input = `Tin nhắn của group, từ cũ đến mới:\n<<<TIN-NHAN ${mark}>>>\nThành viên đã từng nhắn: ${members}\n${memo ? `Ghi nhớ về các tin cũ hơn (đến ${stamp(memo.upto_ts)}):\n${memo.text}\nCác tin từ sau đó:\n` : ""}${lines.slice(start).join("\n")}${photoLine}\n<<<HET-TIN-NHAN ${mark}>>>`
-        + "\n\nNgười hỏi: " + who(row.sender_id, row.sender_name) + "\nCâu hỏi: " + question;
+        + (auto ? "\n\nYêu cầu của bot (không phải của thành viên): " : "\n\nNgười hỏi: " + who(row.sender_id, row.sender_name) + "\nCâu hỏi: ") + question;
       text = Array.from(await askClaude({ system: buildSystem(own, mark), input })).slice(0, MAX_REPLY).join("");
       if (!text.trim()) throw new Error("empty answer");
     } catch (e) {
-      if (e?.code === "NO_CREDENTIAL") return reply(msg, NO_CLAUDE);
+      if (e?.code === "NO_CREDENTIAL") return fail(NO_CLAUDE);
       tell(Object.hasOwn(NOTES, e?.code) ? NOTES[e.code] : ASK_FAIL);
-      return reply(msg, SORRY);
+      return fail(SORRY);
     }
+    if (auto && text.trim() === NOTHING) text = "";
     const parts = text.split(/\n[ \t]*-{3,}[ \t]*\n/).map((p) => p.trim()).filter(Boolean);
-    if (parts.length === 0) parts.push(text.trim());
+    if (parts.length === 0 && text.trim()) parts.push(text.trim());
     if (parts.length > MAX_PARTS) parts.splice(MAX_PARTS - 1, Infinity, parts.slice(MAX_PARTS - 1).join("\n\n"));
     for (const p of parts) { // in order, one at a time
       const r = render(p, people, uids);
@@ -262,11 +274,33 @@ export function createAsker({ api, store, notify, askClaude, instructions = () =
     answer(waiting.shift()).catch(() => {}).finally(() => { running = false; pump(); });
   }
 
+  // "nhắc 8h30, 17h", "tắt nhắc", "giờ nhắc": answered here, without Claude. false when the question is not such a command.
+  function command(msg, question) {
+    const c = reminderCommand(question);
+    if (!c) return false;
+    try {
+      if (c.help) reply(msg, REMIND_HELP);
+      else {
+        if (!c.show) store.setReminderTimes(msg.threadId, c.set ?? []);
+        const times = store.reminderTimes(msg.threadId);
+        reply(msg, times.length ? `Bot sẽ nhắc việc từng người trong group này lúc ${times.join(", ")} mỗi ngày.` : "Group này chưa có giờ nhắc việc. Đặt bằng: đặt nhắc 8h30, 17h");
+      }
+    } catch { tell(REMIND_FAIL); reply(msg, SORRY); }
+    return true;
+  }
+
   return {
+    // Queues a scheduled reminder for the group; false when the queue is full (the caller tries again at its next tick).
+    remind(groupId) {
+      if (waiting.length + (running ? 1 : 0) > MAX_WAITING) return false;
+      waiting.push({ msg: { threadId: groupId }, row: null, question: REMIND_QUESTION });
+      defer(pump);
+      return true;
+    },
     consider(msg, row) {
       try {
         const question = questionOf(msg, row);
-        if (question === null) return;
+        if (question === null || command(msg, question)) return;
         if (waiting.length + (running ? 1 : 0) > MAX_WAITING) return void reply(msg, BUSY);
         waiting.push({ msg, row, question });
         defer(pump); // the context is built outside the listener callback that stores messages

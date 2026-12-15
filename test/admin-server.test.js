@@ -858,6 +858,15 @@ test("quyền hỏi: tick rồi lưu → trang hiện đã tick; id lạ → acc
   assert.equal((await s.call("POST", GROUP, { cookie, form: "group_id=g2" })).location, SAVED);
   assert.deepEqual(await imagesOn(), ["g1:off", "g2:off"]);
   assert.deepEqual(permRows(s.dataDir), ["g1:u2"]);
+  // reminder times: saved with the group's form, checked first; a bad value saves nothing
+  const timesOf = async () => [...(await s.call("GET", "/admin/tenants/lan/access", { cookie })).text.matchAll(/name="group_id" value="([^"]+)">[^]*?name="times" value="([^"]*)"/g)].map((m) => `${m[1]}=${m[2]}`);
+  assert.equal((await s.call("POST", GROUP, { cookie, form: "group_id=g2&user_id=u3&times=17h%2C+8h30" })).location, SAVED);
+  assert.deepEqual(await timesOf(), ["g1=", "g2=08:30, 17:00"]);
+  assert.equal((await s.call("POST", GROUP, { cookie, form: "group_id=g2&times=8h30+s%C3%A1ng" })).location, "/admin/tenants/lan/access?msg=times-invalid");
+  assert.deepEqual(permRows(s.dataDir), ["g1:u2", "g2:u3"]);
+  assert.match((await s.call("GET", "/admin/tenants/lan/access?msg=times-invalid", { cookie })).text, /Giờ nhắc không hợp lệ/);
+  assert.equal((await s.call("POST", GROUP, { cookie, form: "group_id=g2&times=" })).location, SAVED);
+  assert.deepEqual(await timesOf(), ["g1=", "g2="]);
 });
 
 test("quyền hỏi: body 20 KB được nhận ở access/group nhưng 413 ở /claude; quá 64 KB → 413", async (t) => {

@@ -7,6 +7,7 @@ import { describeError as realDescribeError } from "./describe-error.js";
 import { createAsker as realCreateAsker, mergeInstructions } from "./ask.js";
 import { askClaude as realAskClaude } from "./claude.js";
 import { readInstructions } from "./instructions.js";
+import { dueSlot } from "./remind.js";
 import fs from "node:fs";
 
 const MIN = 60_000;
@@ -272,6 +273,16 @@ export function startBot({ api, store, notify, config, creds, exit, deps = {} })
   every(15 * MIN, runReconcile);
   every(30 * MIN, () => saveCookie());
   every(5 * MIN, () => { if (state.connected && state.reconcileOk) notify.ok(); });
+  // Scheduled reminders: a slot is marked sent once queued; while disconnected it waits, up to the window dueSlot allows.
+  every(MIN, () => {
+    if (!state.connected) return;
+    try {
+      for (const r of store.reminders()) {
+        const slot = dueSlot(r.times, now(), r.last_slot);
+        if (slot && asker.remind(r.group_id)) store.markReminded(r.group_id, slot);
+      }
+    } catch (e) { notify("lỗi nhắc việc: " + describeError(e)); }
+  });
   every(60 * MIN, () => {
     try { backupIfDue(store, config.backupDir, localDate()); } catch (e) { notify("sao lưu thất bại: " + describeError(e)); }
   });

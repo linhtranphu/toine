@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { toRow, openStore } from "../src/store.js";
-import { createAsker, fetchZaloImage, buildSystem, buildFoldSystem, mergeInstructions, DEFAULT_INSTRUCTIONS, BUSY, SORRY, NO_CLAUDE, NO_IMAGE } from "../src/ask.js";
+import { createAsker, fetchZaloImage, buildSystem, buildFoldSystem, mergeInstructions, DEFAULT_INSTRUCTIONS, BUSY, SORRY, NO_CLAUDE, NO_IMAGE, REMIND_QUESTION, REMIND_HELP } from "../src/ask.js";
 
 const MIN = 60_000;
 const NOW = Date.UTC(2026, 11, 9, 9, 0); // 2026-12-09 16:00 in Asia/Ho_Chi_Minh
@@ -726,4 +726,54 @@ test("fetchZaloImage: chỉ https tới máy chủ ảnh của Zalo, chỉ kiể
   await assert.rejects(fetchZaloImage(U, async () => res("image/png", new ArrayBuffer(3), false)));
   await assert.rejects(fetchZaloImage(U, async () => res("image/png", new ArrayBuffer(0))));
   await assert.rejects(fetchZaloImage(U, async () => res("image/png", new ArrayBuffer(5 * 1024 * 1024 + 1))));
+});
+
+// ---------- Nhắc việc theo lịch ----------
+
+test("lệnh nhắc trong group: người có quyền đặt, xem, tắt giờ nhắc; không hỏi Claude; người không có quyền thì không làm gì", async (t) => {
+  const b = setup(t);
+  b.allow("u1", "g1");
+  const cmd = (id, text, uid = "u1") => b.ask(question(id, { uid, content: `@Bot ${text}` }));
+  cmd("1", "nhắc 8h30, 17h hằng ngày");
+  cmd("2", "gio nhac");
+  cmd("3", "nhắc 9h", "u2"); // no permission
+  cmd("4", "đặt nhắc nộp báo cáo lúc 9h"); // no text of its own: times only
+  cmd("5", "tắt nhắc");
+  await flush();
+  assert.equal(b.asks.length, 0);
+  assert.deepEqual(b.sent.map((s) => s[0].msg), [
+    "Bot sẽ nhắc việc từng người trong group này lúc 08:30, 17:00 mỗi ngày.",
+    "Bot sẽ nhắc việc từng người trong group này lúc 08:30, 17:00 mỗi ngày.",
+    REMIND_HELP,
+    "Group này chưa có giờ nhắc việc. Đặt bằng: đặt nhắc 8h30, 17h",
+  ]);
+  assert.deepEqual(b.store.reminderTimes("g1"), []);
+  cmd("6", "nhắc anh Bình nộp báo cáo"); // not times: a question for Claude
+  assert.equal(b.asks.length, 1);
+  b.asks[0].resolve("ok");
+});
+
+test("remind: tổng hợp không cần ai hỏi, mỗi người một tin có tag, không quote; KHONG-CO-VIEC → im lặng; Claude lỗi → chỉ báo quản trị", async (t) => {
+  const b = setup(t);
+  b.save(question("a", { uid: "u2", dName: "Bình", content: "em làm slide", mentions: [] }));
+  assert.equal(b.asker.remind("g1"), true);
+  assert.ok(b.asks[0].opts.input.endsWith("Yêu cầu của bot (không phải của thành viên): " + REMIND_QUESTION));
+  b.asks[0].resolve("@ID1: làm slide");
+  await flush();
+  assert.deepEqual(b.sent.map((s) => [s[0].msg, s[0].mentions, s[0].quote, s[1]]), [["@Bình: làm slide", [{ pos: 0, uid: "u2", len: 5 }], undefined, "g1"]]);
+  b.asker.remind("g1");
+  b.asks[1].resolve(" KHONG-CO-VIEC ");
+  await flush();
+  b.asker.remind("g1");
+  b.asks[2].reject(Object.assign(new Error("x"), { code: "TIMEOUT" }));
+  await flush();
+  assert.equal(b.sent.length, 1);
+  assert.deepEqual(b.notes, ["Claude không trả lời trong 120 giây"]);
+});
+
+test("remind: hàng đợi đầy → false, không xếp thêm", (t) => {
+  const b = setup(t);
+  for (let i = 0; i < 4; i++) assert.equal(b.asker.remind("g1"), true);
+  assert.equal(b.asker.remind("g1"), false);
+  for (const a of b.asks) a.resolve(" KHONG-CO-VIEC");
 });

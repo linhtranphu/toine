@@ -21,7 +21,7 @@ const groupMsg = (id, { g = "g1", content = "tin", msgType = "webchat" } = {}) =
 // stat: fake fs.statSync for credentials.json; the default says the file does not exist.
 // apiExtra: extra/overriding fake api methods. consider: the fake asker's consider (default records its calls).
 // sleep records its ms and resolves at once.
-function setup(t, { reconcile, saveCredentials, backupIfDue, stat, notifyHangs = false, apiExtra = {}, consider } = {}) {
+function setup(t, { reconcile, saveCredentials, backupIfDue, stat, notifyHangs = false, apiExtra = {}, consider, remind } = {}) {
   t.mock.timers.enable({ apis: ["setInterval", "setTimeout", "Date"], now: NOW });
   t.mock.method(console, "log", () => {});
   const errors = t.mock.method(console, "error", () => {});
@@ -66,7 +66,7 @@ function setup(t, { reconcile, saveCredentials, backupIfDue, stat, notifyHangs =
       stat: stat ?? (() => undefined),
       sleep: async (ms) => { sleeps.push(ms); },
       askClaude: async (o) => { claudeCalls.push(o); return "đáp"; },
-      createAsker: (o) => { askerArgs.push(o); return { consider: consider ?? ((m, r) => considers.push([m, r])) }; },
+      createAsker: (o) => { askerArgs.push(o); return { consider: consider ?? ((m, r) => considers.push([m, r])), remind: remind ?? (() => true) }; },
     },
   });
   t.after(() => bot.stop());
@@ -786,4 +786,22 @@ test("getOwnId ném lỗi → tin uidFrom '0' vẫn được lưu với sender_i
   b.listener.emit("message", fromZero("m1"));
   assert.equal(b.store.count(), 1);
   assert.equal(b.store.save.mock.calls[0].arguments[0].sender_id, "0");
+});
+
+test("nhắc việc theo lịch: chỉ khi đang kết nối, mỗi mốc một lần; hàng đợi đầy → thử lại phút sau", async (t) => {
+  const reminds = [];
+  let accept = false;
+  const b = setup(t, { remind: (g) => { reminds.push(g); return accept; } });
+  const hhmm = new Date(NOW + 7 * 3600_000 + MIN).toISOString().slice(11, 16); // one minute from now, Vietnam time
+  b.store.setReminderTimes("g1", [hhmm]);
+  t.mock.timers.tick(2 * MIN);
+  assert.deepEqual(reminds, []); // not connected yet
+  b.listener.emit("connected");
+  t.mock.timers.tick(MIN);
+  assert.deepEqual(reminds, ["g1"]); // queue full: not marked
+  accept = true;
+  t.mock.timers.tick(MIN);
+  t.mock.timers.tick(5 * MIN);
+  assert.deepEqual(reminds, ["g1", "g1"]);
+  assert.equal(b.store.reminders()[0].last_slot.slice(11), hhmm);
 });

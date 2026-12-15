@@ -48,8 +48,8 @@ test("readAccess: hình dạng và thứ tự; bỏ người gửi 0 và null; t
       { id: "u3", name: "Chi", isDefault: false },
     ],
     groups: [
-      { id: "g2", name: "Nhóm B", members: [{ id: "u1", name: "An g2", allowed: false }, { id: "u3", name: "Chi", allowed: true }], images: false },
-      { id: "g1", name: null, members: [{ id: "u1", name: "An mới", allowed: false }, { id: "u2", name: "Bình", allowed: false }], images: false },
+      { id: "g2", name: "Nhóm B", members: [{ id: "u1", name: "An g2", allowed: false }, { id: "u3", name: "Chi", allowed: true }], images: false, times: [] },
+      { id: "g1", name: null, members: [{ id: "u1", name: "An mới", allowed: false }, { id: "u2", name: "Bình", allowed: false }], images: false, times: [] },
     ],
   });
 });

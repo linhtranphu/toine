@@ -13,6 +13,7 @@ import { STALE_MS } from "./alerts.js";
 import { ZALO_TOKEN_RE } from "./zalo-bot.js";
 import { readInstructions, writeInstructions, MAX_INSTRUCTIONS } from "./instructions.js";
 import { DEFAULT_INSTRUCTIONS } from "./ask.js";
+import { parseTimes } from "./remind.js";
 
 const MAX_BODY = 8 * 1024;
 const MAX_WEBHOOK_BODY = 64 * 1024;
@@ -64,6 +65,7 @@ const MESSAGES = {
   "memo-failed": "Không xóa được ghi nhớ (bot chưa có dữ liệu, hoặc chưa khởi động lại sau khi cập nhật).",
   "access-saved": "Đã lưu quyền hỏi.",
   "access-failed": "Không lưu được quyền hỏi.",
+  "times-invalid": "Giờ nhắc không hợp lệ: ghi dạng 8:30, 17:00, tối đa 6 mốc. Chưa lưu gì.",
 };
 const LOGIN_ACTIVE = ["pending", "running", "confirming"];
 const PUBLIC_LOGINS_PER_HOUR = 6;
@@ -358,6 +360,7 @@ ${notice(msg)}`;
     const groups = data.groups.map((g) => `<div class="card"><h2>${label(g)}</h2>
 <form method="post" action="/admin/tenants/${n}/access/group"><input type="hidden" name="group_id" value="${esc(g.id)}">
 ${list(g.members.map((m) => box(m, m.allowed)))}
+<p><label>Giờ nhắc việc mỗi ngày <small>(ví dụ 8:30, 17:00; tối đa 6 mốc; để trống là không nhắc)</small><br><input name="times" value="${esc(g.times.join(", "))}" inputmode="text" autocomplete="off"></label><br><small class="muted">Đến giờ, bot tự tổng hợp việc còn dang dở của từng thành viên và gửi vào group, mỗi người một tin có tag tên. Người có quyền hỏi cũng đặt được trong group: tag bot rồi gõ "đặt nhắc 8h30, 17h", "giờ nhắc" hoặc "tắt nhắc".</small></p>
 <p><label class="check"><input type="checkbox" name="images" value="1"${g.images ? " checked" : ""}> Cho đọc ảnh trong group này: khi một người có quyền hỏi trả lời (reply) vào một ảnh và tag bot, bot gửi ảnh đó cho Claude để đọc. Ảnh không ai hỏi thì không bao giờ được đọc.</label></p>
 <button class="primary">Lưu</button></form></div>`).join("\n");
     return page("Quyền hỏi", shell(`${head}<p class="muted">Một người chỉ hiện ở đây sau khi đã nhắn ít nhất một tin trong một group có bot.</p>
@@ -448,9 +451,12 @@ ${inEffect}`, name ? "bots" : "general"));
     if (isAccess) {
       // ids are checked against this bot's store by access-db; nothing from the form is echoed back
       const dbPath = path.join(dataDir, name, "messages.sqlite");
+      const rawTimes = String(form.get("times") ?? "").trim();
+      const times = rawTimes ? parseTimes(rawTimes) : [];
+      if (!times) return send(res, 303, { Location: `/admin/tenants/${name}/access?msg=times-invalid` });
       let ok;
       try {
-        ok = t[2] === "access/default" ? saveDefault(dbPath, form.getAll("user_id")) : saveGroup(dbPath, form.get("group_id") ?? "", form.getAll("user_id"), form.get("images") === "1");
+        ok = t[2] === "access/default" ? saveDefault(dbPath, form.getAll("user_id")) : saveGroup(dbPath, form.get("group_id") ?? "", form.getAll("user_id"), form.get("images") === "1", form.has("times") ? times : undefined);
       } catch (e) {
         console.error(describeError(e));
         ok = false;
