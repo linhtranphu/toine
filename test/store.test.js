@@ -222,3 +222,17 @@ test("mở lại DB giai đoạn 1 chỉ có messages và sync: thêm bảng m�
   assert.equal(st.recentTexts("g1", 0).length, 1);
   st.setGroupName("g1", "N", 5);
 }));
+
+test("deadlines: lưu cùng memo; trùng thì không thêm; đóng theo mã chỉ trong group đó; hạn cũ hơn before thì bỏ; đọc từ một ngày, gần nhất trước", () => {
+  s.setMemo("g1", "m", 1, { add: [{ due: "2026-12-23", text: "An: thuế" }, { due: "2026-12-11", text: "Bình: báo cáo" }, { due: "2026-12-23", text: "An: thuế" }] });
+  s.setMemo("g2", "m", 1, { add: [{ due: "2026-12-20", text: "khác" }] });
+  assert.deepEqual(s.deadlines("g1"), [{ id: 2, due: "2026-12-11", text: "Bình: báo cáo" }, { id: 1, due: "2026-12-23", text: "An: thuế" }]);
+  assert.deepEqual(s.deadlines("g1", "2026-12-12").map((d) => d.id), [1]);
+  s.setMemo("g1", "m2", 2, { close: [3, 99] }); // 3 is g2's
+  assert.deepEqual([s.deadlines("g1").length, s.deadlines("g2").length], [2, 1]);
+  s.setMemo("g1", "m3", 3, { close: [1], add: [{ due: "2026-12-24", text: "An: thuế" }, { due: "2026-11-01", text: "quá cũ" }], before: "2026-12-12" });
+  assert.deepEqual(s.deadlines("g1").map((d) => [d.due, d.text]), [["2026-12-24", "An: thuế"]]);
+  assert.deepEqual([s.memo("g1").text, s.deadlines("g2").length], ["m3", 1]);
+  s.setMemo("g1", "m4", 4); // a memo alone changes no deadline
+  assert.equal(s.deadlines("g1").length, 1);
+});

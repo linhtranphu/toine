@@ -14,6 +14,10 @@ export const SETTINGS = [
   ["DM_MAX_GROUPS", 30, "Số group tối đa một câu hỏi qua tin nhắn riêng đọc", 1, 200],
   ["DM_LIST_TIMEOUT_SEC", 120, "Thời hạn lấy danh sách group từ Zalo (giây)", 1, 600],
   ["CLAUDE_TIMEOUT_SEC", 120, "Thời hạn một lần gọi Claude (giây)", 1, 600],
+  ["REMIND_DUE_SOON_DAYS", 3, "Nhắc việc có hạn từ trước hạn mấy ngày", 0, 60],
+  ["REMIND_OVERDUE_DAYS", 7, "Còn nhắc việc đã quá hạn trong mấy ngày", 0, 365],
+  ["REMIND_STALE_DAYS", 7, "Việc không có hạn: thôi nhắc sau mấy ngày không ai nhắc lại", 1, 365],
+  ["REMIND_WEEKEND", 0, "Nhắc việc theo lịch vào thứ Bảy, Chủ nhật (1: có, 0: không)", 0, 1],
   ["CLAUDE_CODE_MODEL", "sonnet", "Model khi bot dùng token Claude Code"],
   ["ANTHROPIC_MODEL", "claude-haiku-5-5", "Model khi bot dùng API key"],
 ];
@@ -26,6 +30,10 @@ export const SETTING_HELP = {
   DM_MAX_GROUPS: "Khi một người hỏi bot qua tin nhắn riêng, bot đọc các group người đó đang ở, bắt đầu từ group có tin mới nhất, tối đa chừng này group, và báo cho người hỏi nếu còn group chưa đọc. Mỗi group là một lần gọi Claude, nên số lớn hơn thì đầy đủ hơn nhưng tốn hơn và lâu hơn.",
   DM_LIST_TIMEOUT_SEC: "Trước khi trả lời tin nhắn riêng, bot hỏi Zalo danh sách group và thành viên để biết người hỏi đang ở group nào. Quá thời hạn này mà chưa lấy xong thì bot báo chưa trả lời được. Chỉ nên tăng khi bot ở rất nhiều group.",
   CLAUDE_TIMEOUT_SEC: "Thời gian tối đa bot chờ Claude ở mỗi lần gọi. Quá thời hạn thì người hỏi nhận tin \"Bot chưa trả lời được, hãy thử lại sau\" và quản trị viên nhận cảnh báo. Nên tăng khi group nhiều tin hoặc dùng model chậm.",
+  REMIND_DUE_SOON_DAYS: "Áp dụng cho lần nhắc việc tự động theo giờ đã đặt của group: việc hoặc lịch hẹn có ngày cụ thể được nhắc từ chừng này ngày trước hạn cho tới đúng ngày hạn; trước đó bot không nhắc để khỏi làm ồn, nhưng vẫn nêu khi có người hỏi. Đặt 0 thì chỉ nhắc đúng ngày hạn. Bot ghi việc có hạn vào một sổ riêng nên không quên dù việc được nói từ rất lâu.",
+  REMIND_OVERDUE_DAYS: "Việc có hạn đã qua ngày hạn mà chưa ai báo xong vẫn được nhắc, kèm chữ quá hạn, trong chừng này ngày; sau đó bot thôi nhắc và bỏ việc đó khỏi sổ hạn. Đặt 0 thì qua ngày hạn là thôi nhắc.",
+  REMIND_STALE_DAYS: "Việc không có ngày hạn chỉ được nhắc và liệt kê nếu được giao hoặc được nhắc lại trong chừng này ngày gần đây. Việc cũ hơn thì bot im lặng, trừ khi có người hỏi rõ về việc cũ. Muốn một việc không bị thôi nhắc thì nói rõ ngày hạn khi giao.",
+  REMIND_WEEKEND: "Đặt 0 thì thứ Bảy và Chủ nhật bot không tự nhắc việc theo giờ đã đặt; lần nhắc ngày thứ Sáu khi đó nhắc luôn các việc có hạn rơi vào hai ngày nghỉ. Hỏi bot trực tiếp thì ngày nào cũng trả lời.",
   CLAUDE_CODE_MODEL: "Dùng cho bot đang lưu token Claude Code (nhãn Pro ở trang Bot). Ghi tên ngắn: haiku (nhanh nhất, rẻ nhất), sonnet (cân bằng) hoặc opus (kỹ nhất, chậm nhất, hết hạn mức nhanh nhất), hoặc tên đầy đủ của một model.",
   ANTHROPIC_MODEL: "Dùng cho bot đang lưu API key (nhãn API key ở trang Bot), tính tiền theo lượng chữ gửi và nhận. Ghi tên đầy đủ của model, ví dụ claude-haiku-5-5 hoặc claude-sonnet-5-5. Tên sai thì bot không trả lời được.",
 };

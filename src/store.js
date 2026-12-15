@@ -46,6 +46,7 @@ export function openStore(dbPath) {
     CREATE TABLE IF NOT EXISTS image_groups (group_id TEXT PRIMARY KEY);
     CREATE TABLE IF NOT EXISTS memos (group_id TEXT PRIMARY KEY, text TEXT NOT NULL, upto_ts INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS reminders (group_id TEXT PRIMARY KEY, times TEXT NOT NULL, last_slot TEXT);
+    CREATE TABLE IF NOT EXISTS deadlines (id INTEGER PRIMARY KEY, group_id TEXT NOT NULL, due TEXT NOT NULL, text TEXT NOT NULL);
   `);
   const insert = db.prepare(`INSERT OR IGNORE INTO messages
     (group_id, msg_id, sender_id, sender_name, ts, type, text, raw, source)
@@ -75,6 +76,11 @@ export function openStore(dbPath) {
   const getMemo = db.prepare("SELECT text, upto_ts FROM memos WHERE group_id = ?");
   const putMemo = db.prepare(`INSERT INTO memos (group_id, text, upto_ts) VALUES (?, ?, ?)
     ON CONFLICT (group_id) DO UPDATE SET text = excluded.text, upto_ts = excluded.upto_ts`);
+  const getDeadlines = db.prepare("SELECT id, due, text FROM deadlines WHERE group_id = ? AND due >= ? ORDER BY due, id LIMIT 200");
+  const hasDeadline = db.prepare("SELECT 1 FROM deadlines WHERE group_id = ? AND due = ? AND text = ?");
+  const addDeadline = db.prepare("INSERT INTO deadlines (group_id, due, text) VALUES (?, ?, ?)");
+  const closeDeadline = db.prepare("DELETE FROM deadlines WHERE group_id = ? AND id = ?");
+  const expireDeadlines = db.prepare("DELETE FROM deadlines WHERE group_id = ? AND due < ?");
   const getTimes = db.prepare("SELECT times FROM reminders WHERE group_id = ?");
   const putTimes = db.prepare(`INSERT INTO reminders (group_id, times) VALUES (?, ?)
     ON CONFLICT (group_id) DO UPDATE SET times = excluded.times`);
@@ -106,7 +112,21 @@ export function openStore(dbPath) {
     setText(groupId, msgId, text) { putText.run(text, groupId, msgId); },
     // What the bot remembers of the group's messages up to upto_ts (see fold in ask.js): { text, upto_ts } or null.
     memo(groupId) { const r = getMemo.get(groupId); return r ? { ...r } : null; },
-    setMemo(groupId, text, uptoTs) { putMemo.run(groupId, text, uptoTs); },
+    // deadlines: what the same fold found, saved with the memo or not at all: { add: [{ due, text }], close: [ids], before } where
+    // rows due before that day are dropped.
+    setMemo(groupId, text, uptoTs, deadlines) {
+      db.exec("BEGIN");
+      try {
+        putMemo.run(groupId, text, uptoTs);
+        for (const id of deadlines?.close ?? []) closeDeadline.run(groupId, id);
+        for (const d of deadlines?.add ?? []) if (!hasDeadline.get(groupId, d.due, d.text)) addDeadline.run(groupId, d.due, d.text);
+        if (deadlines?.before) expireDeadlines.run(groupId, deadlines.before);
+        db.exec("COMMIT");
+      } catch (e) { db.exec("ROLLBACK"); throw e; }
+    },
+    // Tasks and appointments with a date ("YYYY-MM-DD") taken out of folded messages, so that no later fold can lose them: they
+    // stay until a fold closes them by id or their day is long past. [{ id, due, text }] due on fromDay or later, soonest first.
+    deadlines(groupId, fromDay = "") { return getDeadlines.all(groupId, fromDay).map((r) => ({ ...r })); },
     // Times of day ("HH:MM", Vietnam time) at which the bot reminds the group of what each member still has to do; [] for none.
     reminderTimes(groupId) { return getTimes.get(groupId)?.times.split(",") ?? []; },
     setReminderTimes(groupId, times) { if (times.length) putTimes.run(groupId, times.join(",")); else dropTimes.run(groupId); },

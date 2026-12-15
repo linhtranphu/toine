@@ -1,5 +1,5 @@
 // The admin process's only access to a bot's messages.sqlite. The bot owns the schema (openStore): this file never creates the
-// file or a table, only SELECTs from messages/groups/permissions, INSERTs/DELETEs in permissions and image_groups, writes of reminders.times, and SELECTs/DELETEs in memos, one short connection per call.
+// file or a table, only SELECTs from messages/groups/permissions, INSERTs/DELETEs in permissions and image_groups, writes of reminders.times, SELECTs/DELETEs in memos and DELETEs in deadlines, one short connection per call.
 import fs from "node:fs";
 import { pathToFileURL } from "node:url";
 import { DatabaseSync } from "node:sqlite";
@@ -117,6 +117,10 @@ export function clearMemos(dbPath, groupId) {
   try {
     if (groupId) db.prepare("DELETE FROM memos WHERE group_id = ?").run(groupId);
     else db.exec("DELETE FROM memos");
+    try { // the deadlines came from the same messages as the memo, and are read again with it; a store from before them has none
+      if (groupId) db.prepare("DELETE FROM deadlines WHERE group_id = ?").run(groupId);
+      else db.exec("DELETE FROM deadlines");
+    } catch { /* no such table yet */ }
     return true;
   } catch { return false; } finally { db.close(); }
 }
