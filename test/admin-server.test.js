@@ -11,6 +11,7 @@ import { createLoginSessions } from "../src/login-sessions.js";
 import { addTenant, pinAccount, listTenants, linkAlert, markAlertFailed } from "../src/tenants.js";
 import { readEnvFile } from "../src/env-file.js";
 import { openStore } from "../src/store.js";
+import { SETTINGS } from "../src/settings.js";
 import { DatabaseSync } from "node:sqlite";
 
 const PUBLIC = "https://admin.example.test";
@@ -1205,6 +1206,8 @@ test("cấu hình: cần đăng nhập; lưu vào settings.json, ô trống là 
   let page = (await s.call("GET", "/admin/settings", { cookie })).text;
   assert.ok(page.includes('<a href="/admin/settings" aria-current="page">Cấu hình</a>'));
   assert.ok(page.includes('name="ASK_CONTEXT_CHARS" value="" placeholder="150000"') && page.includes('name="CLAUDE_CODE_MODEL" value="" placeholder="sonnet"'));
+  assert.equal(page.split('<small class="muted" style="font-weight:400">').length - 1, SETTINGS.length); // every setting explains itself
+  assert.ok(!page.includes(">undefined<"));
   assert.equal((await s.call("POST", "/admin/settings", { cookie, form: { ASK_RAW_DAYS: "7", ASK_CONTEXT_CHARS: " ", CLAUDE_CODE_MODEL: "opus" } })).location, "/admin/settings?msg=settings-saved");
   assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), { ASK_RAW_DAYS: 7, CLAUDE_CODE_MODEL: "opus" });
   page = (await s.call("GET", "/admin/settings?msg=settings-saved", { cookie })).text;

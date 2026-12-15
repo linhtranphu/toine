@@ -12,7 +12,7 @@ import { readAccess, saveDefault, saveGroup, readMemos, clearMemos } from "./acc
 import { STALE_MS } from "./alerts.js";
 import { ZALO_TOKEN_RE } from "./zalo-bot.js";
 import { readInstructions, writeInstructions, MAX_INSTRUCTIONS } from "./instructions.js";
-import { SETTINGS, readSettings, savedSettings, writeSettings } from "./settings.js";
+import { SETTINGS, SETTING_HELP, readSettings, savedSettings, writeSettings } from "./settings.js";
 import { DEFAULT_INSTRUCTIONS } from "./ask.js";
 import { parseTimes } from "./remind.js";
 
@@ -411,7 +411,7 @@ ${inEffect}`, name ? "bots" : "general"));
     const base = name ? readSettings(settingsFile(null)) : readSettings(); // what an empty box falls back to
     return page("Cấu hình", shell(`${name ? botHead(esc(name), "settings", msg) : `<h1>Cấu hình chung cho mọi bot</h1>\n${notice(msg)}`}<p class="muted">${name ? "Cấu hình riêng của bot này. Ô để trống thì bot dùng cấu hình chung (giá trị mờ trong ô)." : "Dùng cho mọi bot không có cấu hình riêng ở ô tương ứng. Ô để trống thì dùng giá trị mặc định."} Có hiệu lực từ tin nhắn kế tiếp, không cần khởi động lại.</p>
 <div class="card"><form method="post" action="${name ? `/admin/tenants/${esc(name)}/settings` : "/admin/settings"}" class="stack">
-${SETTINGS.map(([k, def, label, min, max]) => `<label>${label} <small class="muted">(mặc định ${def}${typeof def === "string" ? "" : `; từ ${min} đến ${max}`})</small><input type="text" name="${k}" value="${esc(String(now[k] ?? ""))}" placeholder="${esc(String(base[k]))}" ${typeof def === "string" ? 'maxlength="64" spellcheck="false" autocapitalize="none"' : 'inputmode="numeric" maxlength="9"'} autocomplete="off"></label>`).join("\n")}
+${SETTINGS.map(([k, def, label, min, max]) => `<label>${label} <small class="muted">(mặc định ${def}${typeof def === "string" ? "" : `; từ ${min} đến ${max}`})</small><small class="muted" style="font-weight:400">${esc(SETTING_HELP[k])}</small><input type="text" name="${k}" value="${esc(String(now[k] ?? ""))}" placeholder="${esc(String(base[k]))}" ${typeof def === "string" ? 'maxlength="64" spellcheck="false" autocapitalize="none"' : 'inputmode="numeric" maxlength="9"'} autocomplete="off"></label>`).join("\n")}
 <div><button class="primary">Lưu</button></div></form></div>`, name ? "bots" : "settings"));
   };
 

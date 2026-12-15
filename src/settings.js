@@ -17,6 +17,18 @@ export const SETTINGS = [
   ["CLAUDE_CODE_MODEL", "sonnet", "Model khi bot dùng token Claude Code"],
   ["ANTHROPIC_MODEL", "claude-haiku-5-5", "Model khi bot dùng API key"],
 ];
+// What each setting does and what a larger or smaller value costs, shown under its label on the admin page.
+export const SETTING_HELP = {
+  ASK_CONTEXT_CHARS: "Mỗi câu hỏi, bot gửi cho Claude các tin mới nhất của group cho tới khi đủ số ký tự này. Group nhiều tin hơn mức này thì tin cũ được tóm vào bản ghi nhớ của group và không gửi nguyên văn nữa. Số lớn hơn: Claude đọc được nhiều tin nguyên văn hơn, nhưng mỗi câu hỏi tốn hơn và trả lời chậm hơn.",
+  ASK_RAW_DAYS: "Chỉ có tác dụng khi tin của group đã vượt số ký tự ở trên: tin trong số ngày gần nhất này vẫn được giữ nguyên văn, tin cũ hơn được tóm vào bản ghi nhớ. Câu hỏi qua tin nhắn riêng cũng chỉ đọc nguyên văn tin của số ngày này ở mỗi group. Số lớn hơn: bot nhớ chi tiết lâu hơn, nhưng dễ chạm giới hạn ký tự.",
+  ASK_WAITING: "Mỗi bot trả lời từng câu một. Trong lúc đang trả lời, bot giữ tối đa chừng này câu hỏi tiếp theo để trả lời lần lượt; câu đến sau nữa nhận ngay tin \"Bot đang bận, hãy hỏi lại sau ít phút\". Đặt 0 thì không xếp hàng câu nào.",
+  ASK_MAX_AGE_MIN: "Câu hỏi đã gửi quá số phút này mà bot chưa kịp trả lời thì bị bỏ: câu đến lúc bot mất kết nối thì không được trả lời, câu chờ trong hàng quá lâu thì nhận tin \"Bot đang bận\". Nhờ vậy bot không trả lời dồn dập các câu cũ khi kết nối lại.",
+  DM_MAX_GROUPS: "Khi một người hỏi bot qua tin nhắn riêng, bot đọc các group người đó đang ở, bắt đầu từ group có tin mới nhất, tối đa chừng này group, và báo cho người hỏi nếu còn group chưa đọc. Mỗi group là một lần gọi Claude, nên số lớn hơn thì đầy đủ hơn nhưng tốn hơn và lâu hơn.",
+  DM_LIST_TIMEOUT_SEC: "Trước khi trả lời tin nhắn riêng, bot hỏi Zalo danh sách group và thành viên để biết người hỏi đang ở group nào. Quá thời hạn này mà chưa lấy xong thì bot báo chưa trả lời được. Chỉ nên tăng khi bot ở rất nhiều group.",
+  CLAUDE_TIMEOUT_SEC: "Thời gian tối đa bot chờ Claude ở mỗi lần gọi. Quá thời hạn thì người hỏi nhận tin \"Bot chưa trả lời được, hãy thử lại sau\" và quản trị viên nhận cảnh báo. Nên tăng khi group nhiều tin hoặc dùng model chậm.",
+  CLAUDE_CODE_MODEL: "Dùng cho bot đang lưu token Claude Code (nhãn Pro ở trang Bot). Ghi tên ngắn: haiku (nhanh nhất, rẻ nhất), sonnet (cân bằng) hoặc opus (kỹ nhất, chậm nhất, hết hạn mức nhanh nhất), hoặc tên đầy đủ của một model.",
+  ANTHROPIC_MODEL: "Dùng cho bot đang lưu API key (nhãn API key ở trang Bot), tính tiền theo lượng chữ gửi và nhận. Ghi tên đầy đủ của model, ví dụ claude-haiku-5-5 hoặc claude-sonnet-5-5. Tên sai thì bot không trả lời được.",
+};
 const fits = ([, def, , min, max], v) => (typeof def === "string" ? typeof v === "string" && MODEL_RE.test(v) : Number.isInteger(v) && v >= min && v <= max);
 
 // What one file holds: only the settings saved there with a value that fits (none for a missing or broken file). Never throws.
