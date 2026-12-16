@@ -1194,7 +1194,7 @@ test("bố cục: thanh bên đánh dấu trang đang xem; trang bot chia mục 
   assert.ok(page.includes('<a href="/admin/tenants/lan" aria-current="page">Tổng quan</a>'));
   assert.match(page, /<section class="card danger"><h2>Vùng nguy hiểm<\/h2>.*?<form method="post" action="\/admin\/tenants\/lan\/delete"/s);
   assert.ok(page.includes('name="viewport" content="width=device-width,initial-scale=1"') && page.includes('input:not([type=hidden])') && page.includes("location.replace(location.pathname)"));
-  for (const [k, label] of [["access", "Quyền hỏi"], ["memos", "Ghi nhớ"], ["instructions", "Chỉ dẫn"], ["settings", "Cấu hình"]]) {
+  for (const [k, label] of [["stats", "Thống kê"], ["access", "Quyền hỏi"], ["memos", "Ghi nhớ"], ["instructions", "Chỉ dẫn"], ["settings", "Cấu hình"]]) {
     const sub = (await s.call("GET", `/admin/tenants/lan/${k}`, { cookie })).text;
     assert.ok(sub.includes(`<a href="/admin">Bot</a> › lan › ${label}</p>`) && sub.includes(`<a href="/admin/tenants/lan/${k}" aria-current="page">${label}</a>`), k);
     assert.equal(sub.match(/aria-current="page"/g).length, 2, "the Bot entry of the side bar and this tab");
@@ -1235,7 +1235,7 @@ test("trang bot: cần đăng nhập, tên lạ → 404; chỉ chứa bot đó, 
   for (const p of ["/admin/tenants/lan", "/admin/tenants/khong-co"]) assert.equal((await s.call("GET", p)).location, "/admin", p);
   const cookie = await s.login();
   for (const name of ["khong-co", "..%2Flan", "%2e%2e", "lan%00", "admin.env"]) assert.equal((await s.call("GET", `/admin/tenants/${name}`, { cookie })).status, 404, name);
-  for (const k of ["", "/access", "/memos", "/instructions", "/settings"]) {
+  for (const k of ["", "/stats", "/access", "/memos", "/instructions", "/settings"]) {
     const page = (await s.call("GET", `/admin/tenants/lan${k}`, { cookie })).text;
     for (const gone of ["khac-bot", 'action="/admin/tenants"', 'action="/admin/zalobot"', 'name="token"']) assert.ok(!page.includes(gone), `${k}: ${gone}`);
   }
@@ -1275,4 +1275,36 @@ test("cấu hình: cần đăng nhập; lưu vào settings.json, ô trống là 
   assert.ok(page.includes('name="DM_MAX_GROUPS" value="5" placeholder="30"'));
   assert.ok((await s.bot(cookie)).includes('<a href="/admin/tenants/lan/settings">Cấu hình (riêng)</a>'));
   assert.equal((await s.call("POST", "/admin/tenants/lan/settings", { cookie, form: { DM_MAX_GROUPS: "0" } })).location, "/admin/tenants/lan/settings?msg=settings-failed");
+});
+
+test("trang thống kê: cần đăng nhập, tên lạ → 404; chưa có dữ liệu → báo; chỉ có số đếm của bot đó, không có nội dung hay tên người", async (t) => {
+  const s = await setup(t);
+  addTenant(s.dataDir, "lan");
+  addTenant(s.dataDir, "khac");
+  const stats = "/admin/tenants/lan/stats";
+  assert.equal((await s.call("GET", stats)).location, "/admin");
+  const cookie = await s.login();
+  assert.equal((await s.call("GET", "/admin/tenants/nobody/stats", { cookie })).status, 404);
+  const view = async () => (await s.call("GET", stats, { cookie })).text;
+  assert.ok((await view()).includes("Bot này chưa có dữ liệu"));
+  const now = 1_800_000_000_000; // the clock of setup
+  const store = openStore(path.join(s.dataDir, "lan", "messages.sqlite"));
+  store.save({ group_id: "g1", msg_id: "1", sender_id: "u1", sender_name: "An-SECRET", ts: now, type: "webchat", text: "NOI-DUNG-SECRET", raw: "{}" }, "live");
+  store.setGroupName("g1", "Nhóm <A>", 1);
+  assert.ok((await view()).includes("Chưa có câu hỏi nào kể từ khi bot bắt đầu đếm."));
+  store.logAsk({ ts: now, groupId: "g1", userId: "UID-SECRET", kind: "ask", outcome: "ok", ms: 9 });
+  store.logAsk({ ts: now, groupId: "g1", userId: "UID-SECRET", kind: "ask", outcome: "fail", ms: 9 });
+  store.logAsk({ ts: now, userId: "UID-2", kind: "direct", outcome: "ok", ms: 9 });
+  store.logAsk({ ts: now, groupId: "g1", kind: "remind", outcome: "ok", ms: 9 });
+  const other = openStore(path.join(s.dataDir, "khac", "messages.sqlite"));
+  for (let i = 0; i < 40; i++) other.logAsk({ ts: now, groupId: "gx", userId: "x", kind: "ask", outcome: "ok", ms: 1 });
+  other.close();
+  store.close(); // before setup removes the folder
+  const page = await view();
+  assert.deepEqual([...page.matchAll(/<div class="card"><b>([^<]+)<\/b>([^<]+)/g)].map((m) => m[1] + " " + m[2]),
+    ["3 câu hỏi", "2 người hỏi", "0 người quay lại", "1 lần nhắc việc", "1 tin đã theo dõi", "1 / 1 group có tin mới", "67% câu hỏi trả lời được"]);
+  assert.match(page, /<tr><td>Nhóm &lt;A&gt;<\/td><td>1<\/td><td>2<\/td><td>1<\/td><td>[^<]+<\/td><\/tr>\n<tr><td>Chat riêng với bot<\/td><td>–<\/td><td>1<\/td><td>1<\/td>/);
+  assert.equal(page.match(/<i style="height:/g).length, 30);
+  assert.ok(page.includes('<i style="height:100%"') && page.includes("▲ 3 so với 7 ngày trước đó"));
+  for (const gone of ["SECRET", "UID-2", "khac", "<b>40</b>", "<td>40</td>"]) assert.ok(!page.includes(gone), gone);
 });

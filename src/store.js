@@ -47,6 +47,8 @@ export function openStore(dbPath) {
     CREATE TABLE IF NOT EXISTS memos (group_id TEXT PRIMARY KEY, text TEXT NOT NULL, upto_ts INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS reminders (group_id TEXT PRIMARY KEY, times TEXT NOT NULL, last_slot TEXT);
     CREATE TABLE IF NOT EXISTS deadlines (id INTEGER PRIMARY KEY, group_id TEXT NOT NULL, due TEXT NOT NULL, text TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS asks (ts INTEGER NOT NULL, group_id TEXT, user_id TEXT, kind TEXT NOT NULL, outcome TEXT NOT NULL, ms INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS idx_asks_ts ON asks (ts);
   `);
   const insert = db.prepare(`INSERT OR IGNORE INTO messages
     (group_id, msg_id, sender_id, sender_name, ts, type, text, raw, source)
@@ -87,6 +89,7 @@ export function openStore(dbPath) {
   const dropTimes = db.prepare("DELETE FROM reminders WHERE group_id = ?");
   const allReminders = db.prepare("SELECT group_id, times, last_slot FROM reminders");
   const putSlot = db.prepare("UPDATE reminders SET last_slot = ? WHERE group_id = ?");
+  const addAsk = db.prepare("INSERT INTO asks (ts, group_id, user_id, kind, outcome, ms) VALUES (?, ?, ?, ?, ?, ?)");
 
   return {
     save(r, source) {
@@ -133,6 +136,9 @@ export function openStore(dbPath) {
     // [{ group_id, times: [...], last_slot }]: last_slot is the latest reminder sent ("YYYY-MM-DD HH:MM"), see dueSlot in remind.js.
     reminders() { return allReminders.all().map((r) => ({ group_id: r.group_id, times: r.times.split(","), last_slot: r.last_slot })); },
     markReminded(groupId, slot) { putSlot.run(slot, groupId); },
+    // One row per question or scheduled reminder the bot handled, for the admin page's counts. Never the question's text.
+    // kind: "ask" (in a group), "direct" (private chat, groupId null) or "remind" (userId null); outcome: see record in ask.js.
+    logAsk({ ts, groupId = null, userId = null, kind, outcome, ms }) { addAsk.run(ts, groupId, userId, kind, outcome, ms); },
     staleGroups(groupIds, olderThanTs) {
       return groupIds.filter((id) => (groupTs.get(id)?.updated_ts ?? -Infinity) < olderThanTs);
     },

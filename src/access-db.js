@@ -1,5 +1,5 @@
 // The admin process's only access to a bot's messages.sqlite. The bot owns the schema (openStore): this file never creates the
-// file or a table, only SELECTs from messages/groups/permissions, INSERTs/DELETEs in permissions and image_groups, writes of reminders.times, SELECTs/DELETEs in memos and DELETEs in deadlines, one short connection per call.
+// file or a table, only SELECTs from messages/groups/permissions/asks, INSERTs/DELETEs in permissions and image_groups, writes of reminders.times, SELECTs/DELETEs in memos and DELETEs in deadlines, one short connection per call.
 import fs from "node:fs";
 import { pathToFileURL } from "node:url";
 import { DatabaseSync } from "node:sqlite";
@@ -123,6 +123,71 @@ export function clearMemos(dbPath, groupId) {
     } catch { /* no such table yet */ }
     return true;
   } catch { return false; } finally { db.close(); }
+}
+
+const DAY = 86400000;
+const VN = 7 * 3600000; // Vietnam keeps one offset all year: its calendar days need no time zone table
+
+// How much the bot is used, for the bot's "Thống kê" page: counts only, never a message, a question, or who a person is.
+// null when the bot has no store yet. "now" is the last 7 calendar days in Vietnam (today included), "prev" the 7 before.
+// counted: false for a store from before the asks table (the bot has not restarted on this version): the question counts are then 0.
+// since: when the first question was counted, or null. returning: askers of the last 7 days who had also asked in the 28 days before.
+// groups: [{ id, name, messages, asks, askers, lastTs }], most asked first; direct: the private-chat questions; days: 30, oldest first.
+// shortcut: reads the (group_id, ts) index of every message and 35 days of asks at each view; keep daily totals when that gets slow.
+export function readStats(dbPath, nowTs = Date.now()) {
+  const db = open(dbPath, true);
+  if (!db) return null;
+  try {
+    const today = Math.floor((nowTs + VN) / DAY) * DAY - VN;
+    const week = today - 6 * DAY;
+    const prev = week - 7 * DAY;
+    db.exec("BEGIN");
+    const groups = db.prepare(`SELECT m.group_id AS id, g.name AS name, MAX(m.ts) AS lastTs, SUM(m.ts >= ?) AS messages, SUM(m.ts >= ? AND m.ts < ?) AS before
+      FROM messages m LEFT JOIN groups g ON g.group_id = m.group_id WHERE m.group_id IS NOT NULL GROUP BY m.group_id`).all(week, prev, week)
+      .map((r) => ({ ...r, asks: 0, askers: new Set() }));
+    let rows = [];
+    let since = null;
+    let counted = true;
+    try {
+      rows = db.prepare("SELECT ts, group_id, user_id, kind, outcome FROM asks WHERE ts >= ? AND ts < ?").all(week - 28 * DAY, today + DAY);
+      since = db.prepare("SELECT MIN(ts) AS t FROM asks").get().t;
+    } catch { counted = false; }
+    const byId = new Map(groups.map((g) => [g.id, g]));
+    const direct = { asks: 0, askers: new Set() };
+    const askers = new Set();
+    const earlier = new Set();
+    const days = Array.from({ length: 30 }, (_, i) => ({ day: new Date(today - (29 - i) * DAY + VN).toISOString().slice(0, 10), n: 0 }));
+    let asksNow = 0, asksPrev = 0, ok = 0, reminders = 0;
+    for (const r of rows) {
+      if (r.kind === "remind") { if (r.outcome === "ok" && r.ts >= week) reminders++; continue; }
+      const d = 29 - Math.floor((today + DAY - 1 - r.ts) / DAY);
+      if (d >= 0) days[d].n++;
+      if (r.ts < week) { earlier.add(r.user_id); if (r.ts >= prev) asksPrev++; continue; }
+      asksNow++;
+      if (r.outcome === "ok") ok++;
+      askers.add(r.user_id);
+      const g = r.group_id === null ? direct : byId.get(r.group_id);
+      if (g) { g.asks++; g.askers.add(r.user_id); }
+    }
+    const sum = (k) => groups.reduce((n, g) => n + g[k], 0);
+    return {
+      counted, since,
+      asks: { now: asksNow, prev: asksPrev },
+      askers: askers.size,
+      returning: [...askers].filter((u) => earlier.has(u)).length,
+      reminders,
+      okRate: asksNow ? ok / asksNow : null,
+      messages: { now: sum("messages"), prev: sum("before") },
+      activeGroups: groups.filter((g) => g.messages > 0).length,
+      groups: groups.map((g) => ({ id: g.id, name: g.name, messages: g.messages, asks: g.asks, askers: g.askers.size, lastTs: g.lastTs }))
+        .sort((a, b) => b.asks - a.asks || b.messages - a.messages || String(a.name ?? a.id).localeCompare(String(b.name ?? b.id))),
+      direct: { asks: direct.asks, askers: direct.askers.size },
+      days,
+    };
+  } finally {
+    if (db.isTransaction) db.exec("ROLLBACK");
+    db.close();
+  }
 }
 
 export const saveDefault = (dbPath, userIds) => replace(dbPath, "*", userIds);

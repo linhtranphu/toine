@@ -1664,3 +1664,65 @@ test("ngưỡng nhắc việc: quy tắc cố định lấy số ngày từ cấ
   assert.ok(b.asks[2].opts.input.startsWith("Bây giờ là: Chủ nhật, 2026-12-13 16:00 (giờ Việt Nam). Lần nhắc này chỉ nhắc việc có hạn từ hôm nay đến hết ngày 2026-12-16,"));
   b.asks[2].resolve("KHONG-CO-VIEC");
 });
+
+// ---------- Số liệu sử dụng (bảng asks) ----------
+
+const logged = (b) => b.db.prepare("SELECT kind, group_id, user_id, outcome, ms FROM asks ORDER BY rowid").all().map((r) => Object.values(r).join("|"));
+
+test("số liệu: mỗi câu hỏi và mỗi lần nhắc ghi một dòng không có nội dung; lệnh đặt giờ và người hết quyền thì không; ghi lỗi không chặn câu trả lời", async (t) => {
+  const b = setup(t);
+  b.allow("u1", "g1");
+  b.ask(question("1"));
+  b.clock.now += 3000;
+  b.asks[0].resolve("xong");
+  await flush();
+  b.ask(question("2", { ts: b.clock.now }));
+  b.asks[1].reject(Object.assign(new Error("x"), { code: "TIMEOUT" }));
+  await flush();
+  b.ask(question("3", { ts: b.clock.now }));
+  b.asks[2].reject(Object.assign(new Error("x"), { code: "NO_CREDENTIAL" }));
+  await flush();
+  b.ask(question("4", { ts: b.clock.now, content: "@Bot đặt nhắc 8h30" })); // a command: no Claude, no row
+  b.ask(question("5", { ts: b.clock.now }));
+  b.asks[3].resolve("DAT-NHAC 09:00"); // Claude read it as a command
+  await flush();
+  b.ask(question("6", { ts: b.clock.now }));
+  b.revoke("u1", "g1");
+  b.ask(question("7", { ts: b.clock.now })); // not allowed any more: not a question
+  b.asks[4].resolve("xong");
+  await flush();
+  b.asker.remind("g1");
+  b.asks[5].resolve("còn việc");
+  await flush();
+  b.asker.remind("g1");
+  b.asks[6].resolve("KHONG-CO-VIEC");
+  await flush();
+  assert.deepEqual(logged(b), ["ask|g1|u1|ok|3000", "ask|g1|u1|fail|0", "ask|g1|u1|no_claude|0", "ask|g1|u1|ok|0", "remind|g1||ok|0", "remind|g1||empty|0"]);
+  assert.deepEqual(b.db.prepare("PRAGMA table_info(asks)").all().map((c) => c.name), ["ts", "group_id", "user_id", "kind", "outcome", "ms"]);
+
+  b.allow("u1", "g1");
+  b.store.logAsk = () => { throw new Error("disk full"); };
+  const before = b.sent.length;
+  b.ask(question("8", { ts: b.clock.now }));
+  b.asks[7].resolve("vẫn trả lời");
+  await flush();
+  assert.equal(b.sent.at(-1)[0].msg, "vẫn trả lời");
+  assert.equal(b.sent.length, before + 1);
+});
+
+test("số liệu: hàng đợi đầy → busy; chat riêng ghi kind direct không có group", async (t) => {
+  const b = setup(t);
+  b.allow("u1", "g1");
+  for (let i = 1; i <= 5; i++) b.ask(question(String(i)));
+  assert.deepEqual(logged(b), ["ask|g1|u1|busy|0"]);
+  for (let i = 0; i < 4; i++) { b.asks[i].resolve("x"); await flush(); }
+
+  const d = setup(t);
+  d.allow("u1", "*");
+  zaloGroups(d, { g1: { members: ["u1", "u2"] } });
+  seed(d, "g1", "Nhóm Một", ["TIN-1"]);
+  await run(d, "d1", ["- trích", "tổng hợp"]);
+  await flush();
+  assert.equal(d.sent.at(-1)[0].msg, "tổng hợp");
+  assert.deepEqual(logged(d), ["direct||u1|ok|0"]);
+});

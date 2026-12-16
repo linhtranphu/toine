@@ -196,6 +196,15 @@ export function createAsker({ api, store, notify, askClaude, instructions = () =
   const seenDirect = new Map(); // private message id → when it arrived: Zalo may deliver one twice, and these are not stored
   let directRunning = false;
 
+  // The usage counts of the admin page: one row per question or reminder, without its text. A failure here never reaches the asker.
+  // outcome: "ok", "busy", "fail", "no_claude", "no_image", or "empty" (a reminder with nothing to remind); null/undefined (silence
+  // for someone no longer allowed, a command that only sets reminder times) records nothing. since: when the bot took the question.
+  const record = (kind, groupId, userId, outcome, since) => {
+    if (!outcome) return;
+    try { const ts = now(); store.logAsk({ ts, groupId, userId, kind, outcome, ms: Math.max(0, ts - since) }); } catch { /* counts only */ }
+  };
+  // Resolves to outcome once p has settled: every way out of answer() and direct() names what happened, for record.
+  const done = async (p, outcome) => { await p; return outcome; };
   const tell = (text) => { try { Promise.resolve(notify(text)).catch(() => {}); } catch { /* notify must not break the asker */ } };
   // Never throws or rejects; resolves once the send has finished.
   const reply = (msg, text, mentions = []) => {
@@ -317,11 +326,11 @@ export function createAsker({ api, store, notify, askClaude, instructions = () =
 
   // A job without row is a scheduled reminder (msg is then only { threadId }): nobody asked, nothing is quoted, and a failure
   // goes to the operator alone, never into the group.
-  async function answer({ msg, row, question }) {
+  async function answer({ msg, row, question, since }) {
     const auto = !row;
     const fail = (text) => (auto ? undefined : reply(msg, text));
     if (!auto && !store.canAsk(String(msg.data.uidFrom), msg.threadId)) return; // revoked while waiting: still no reply
-    if (!auto && now() - row.ts > MAX_AGE) return reply(msg, BUSY);
+    if (!auto && now() - row.ts > MAX_AGE) return done(reply(msg, BUSY), "busy");
     let text;
     let memo;
     let rows;
@@ -352,9 +361,9 @@ export function createAsker({ api, store, notify, askClaude, instructions = () =
             const image = await fetchImage(photo.url);
             seen = IMAGE_TAG + clean(Array.from(await askClaude({ system: OCR_SYSTEM, input: "Đọc ảnh đính kèm.", image, maxTokens: 2000 })).slice(0, MAX_IMAGE_TEXT).join("")).trim();
           } catch (e) {
-            if (e?.code === "NO_CREDENTIAL") return fail(NO_CLAUDE);
+            if (e?.code === "NO_CREDENTIAL") return done(fail(NO_CLAUDE), "no_claude");
             tell(IMAGE_FAIL);
-            return reply(msg, NO_IMAGE);
+            return done(reply(msg, NO_IMAGE), "no_image");
           }
           store.setText(msg.threadId, photo.msgId, seen);
         }
@@ -378,9 +387,9 @@ export function createAsker({ api, store, notify, askClaude, instructions = () =
       text = Array.from(await askClaude({ system: buildSystem(own, mark, S), input })).slice(0, MAX_REPLY).join("");
       if (!text.trim()) throw new Error("empty answer");
     } catch (e) {
-      if (e?.code === "NO_CREDENTIAL") return fail(NO_CLAUDE);
+      if (e?.code === "NO_CREDENTIAL") return done(fail(NO_CLAUDE), "no_claude");
       tell(Object.hasOwn(NOTES, e?.code) ? NOTES[e.code] : ASK_FAIL);
-      return fail(SORRY);
+      return done(fail(SORRY), "fail");
     }
     if (auto && text.trim() === NOTHING) text = "";
     const set = auto ? null : new RegExp(`^${SET_TIMES}[ :]+(.+)$`).exec(text.trim()); // one line only: an answer that merely mentions it is sent as is
@@ -392,6 +401,7 @@ export function createAsker({ api, store, notify, askClaude, instructions = () =
       const r = render(p, people, uids);
       await reply(msg, r.msg, r.mentions);
     }
+    record(auto ? "remind" : "ask", msg.threadId, auto ? null : String(msg.data.uidFrom), parts.length ? "ok" : "empty", since); // before the fold: its Claude call is not part of the answer's time
     try { await fold(msg.threadId, memo, rows, start); } catch { tell(FOLD_FAIL); }
   }
 
@@ -449,7 +459,7 @@ export function createAsker({ api, store, notify, askClaude, instructions = () =
     } catch {
       if (!allowed()) return;
       tell(LIST_FAIL);
-      return say(to, SORRY);
+      return done(say(to, SORRY), "fail");
     }
     if (!allowed()) return;
     const total = mine.length;
@@ -463,7 +473,7 @@ export function createAsker({ api, store, notify, askClaude, instructions = () =
       unfolded.length && `Có thể thiếu tin cũ hơn ${RAW_DAYS} ngày: ${unfolded.join(", ")}`,
     ].filter(Boolean);
     const send = async (text) => { for (const part of chunks(text, MAX_PART)) await say(to, part); }; // in order, one at a time
-    if (mine.length === 0) return send([DIRECT_NO_GROUPS, ...trailer()].join("\n"));
+    if (mine.length === 0) return done(send([DIRECT_NO_GROUPS, ...trailer()].join("\n")), "ok");
     await say(to, `Đang đọc ${mine.length} group, có thể mất vài phút.`);
 
     const found = [];
@@ -483,7 +493,7 @@ export function createAsker({ api, store, notify, askClaude, instructions = () =
         const text = Array.from(raw.trim()).slice(0, MAX_EXTRACT).join("");
         if (text && !text.startsWith(NONE)) found.push({ name: group.name, text });
       } catch (e) {
-        if (e?.code === "NO_CREDENTIAL") return allowed() ? say(to, NO_CLAUDE) : undefined;
+        if (e?.code === "NO_CREDENTIAL") return allowed() ? done(say(to, NO_CLAUDE), "no_claude") : undefined;
         if (!failed.length) error = e;
         failed.push(group.name);
       }
@@ -491,8 +501,8 @@ export function createAsker({ api, store, notify, askClaude, instructions = () =
     const note = (e) => tell(Object.hasOwn(NOTES, e?.code) ? NOTES[e.code] : ASK_FAIL);
     if (!allowed()) return;
     if (failed.length) note(error);
-    if (failed.length === mine.length) return say(to, SORRY);
-    if (!found.length) return send([`Không thấy gì liên quan trong ${mine.length} group.`, ...trailer()].join("\n"));
+    if (failed.length === mine.length) return done(say(to, SORRY), "fail");
+    if (!found.length) return done(send([`Không thấy gì liên quan trong ${mine.length} group.`, ...trailer()].join("\n")), "ok");
 
     let text;
     try {
@@ -504,13 +514,14 @@ export function createAsker({ api, store, notify, askClaude, instructions = () =
       if (!text) throw new Error("empty answer");
     } catch (e) {
       if (!allowed()) return;
-      if (e?.code === "NO_CREDENTIAL") return say(to, NO_CLAUDE);
+      if (e?.code === "NO_CREDENTIAL") return done(say(to, NO_CLAUDE), "no_claude");
       note(e);
-      return say(to, SORRY);
+      return done(say(to, SORRY), "fail");
     }
     if (!allowed()) return;
     const lines = trailer();
     await send(lines.length ? `${text}\n\n${lines.join("\n")}` : text);
+    return "ok";
   }
 
   function pump() {
@@ -518,7 +529,10 @@ export function createAsker({ api, store, notify, askClaude, instructions = () =
     running = true;
     const job = waiting.shift();
     // a question waiting for its group's lock (held for at most one fold call by a private-message job) also holds back the ones queued behind it
-    lock(job.msg.threadId, () => answer(job)).catch(() => {}).finally(() => { running = false; pump(); });
+    // answer() records its own sent answers (before the fold); every other way out comes back here as an outcome
+    lock(job.msg.threadId, () => answer(job)).catch(() => "fail")
+      .then((o) => record(job.row ? "ask" : "remind", job.msg.threadId, job.row ? String(job.msg.data.uidFrom) : null, o, job.since))
+      .finally(() => { running = false; pump(); });
   }
 
   // "nhắc 8h30, 17h", "tắt nhắc", "giờ nhắc": answered here, without Claude. false when the question is not such a command.
@@ -545,7 +559,7 @@ export function createAsker({ api, store, notify, askClaude, instructions = () =
       refresh();
       if (!S.REMIND_WEEKEND && [0, 6].includes(weekday(dayOf(now())))) return true; // a silent weekend: the slot counts as done
       if (waiting.length + (running ? 1 : 0) > MAX_WAITING) return false;
-      waiting.push({ msg: { threadId: groupId }, row: null, question: REMIND_QUESTION });
+      waiting.push({ msg: { threadId: groupId }, row: null, question: REMIND_QUESTION, since: now() });
       defer(pump);
       return true;
     },
@@ -563,10 +577,10 @@ export function createAsker({ api, store, notify, askClaude, instructions = () =
         if (msg.type !== 0 || String(msg.threadId) !== uid || msg.isSelf === true || uid === String(api.getOwnId()) || uid === "0" || typeof d.content !== "string" || d.msgId == null
           || !Number.isFinite(ts) || t - ts > MAX_AGE || !store.canAsk(uid, "*") || seenDirect.has(String(d.msgId))) return;
         seenDirect.set(String(d.msgId), t);
-        if (directRunning) return void say(msg.threadId, BUSY);
+        if (directRunning) { record("direct", null, uid, "busy", t); return void say(msg.threadId, BUSY); }
         const question = clean(d.content).trim() || DEFAULT_QUESTION;
         directRunning = true;
-        direct(msg, question).catch(() => {}).finally(() => { directRunning = false; });
+        direct(msg, question).catch(() => "fail").then((o) => record("direct", null, uid, o, t)).finally(() => { directRunning = false; });
       } catch { /* never throw into the caller */ }
     },
     consider(msg, row) {
@@ -574,8 +588,8 @@ export function createAsker({ api, store, notify, askClaude, instructions = () =
         refresh();
         const question = questionOf(msg, row);
         if (question === null || command(msg, question)) return;
-        if (waiting.length + (running ? 1 : 0) > MAX_WAITING) return void reply(msg, BUSY);
-        waiting.push({ msg, row, question });
+        if (waiting.length + (running ? 1 : 0) > MAX_WAITING) { record("ask", msg.threadId, String(msg.data.uidFrom), "busy", now()); return void reply(msg, BUSY); }
+        waiting.push({ msg, row, question, since: now() });
         defer(pump); // the context is built outside the listener callback that stores messages
       } catch { /* never throw into the caller */ }
     },

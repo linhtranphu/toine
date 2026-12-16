@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { openStore } from "../src/store.js";
-import { readAccess, saveDefault, saveGroup } from "../src/access-db.js";
+import { readAccess, saveDefault, saveGroup, readStats } from "../src/access-db.js";
 
 const tmp = (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "access-db-"));
@@ -175,4 +175,48 @@ test("ghi được trong lúc một tiến trình khác giữ giao dịch ghi 20
   const db = new DatabaseSync(file);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM messages WHERE msg_id = 'khac'").get().n, 1);
   db.close();
+});
+
+test("readStats: đếm theo ngày Việt Nam, 7 ngày qua và 7 ngày trước, người quay lại trong 28 ngày, theo group và chat riêng; không có nội dung hay id người", (t) => {
+  const file = tmp(t);
+  assert.equal(readStats(file), null);
+  const DAY = 86400000;
+  const now = Date.UTC(2026, 11, 16, 3, 0); // 10:00 on 16/12 in Vietnam
+  const today = Date.UTC(2026, 11, 15, 17, 0); // 00:00 on 16/12 in Vietnam
+  const week = today - 6 * DAY;
+  const st = openStore(file);
+  st.save(row("g1", "u1", "An", week), "live"); // the first instant of the 7 days
+  st.save(row("g1", "u2", "Bình", now), "live");
+  st.save(row("g1", "u2", "Bình", week - 1), "live"); // the last instant of the 7 days before
+  st.save(row("g2", "u1", "An", week - 20 * DAY), "live"); // a silent group still has its line
+  st.setGroupName("g1", "Nhóm A", 1);
+  const ask = (ts, userId, outcome = "ok", groupId = "g1", kind = groupId ? "ask" : "direct") => st.logAsk({ ts, groupId, userId, kind, outcome, ms: 5 });
+  ask(now, "u1");
+  ask(now, "u1", "fail");
+  ask(week, "u2");
+  ask(today - 1, "u3", "ok", null); // 23:59:59.999 yesterday, in private
+  ask(week - 1, "u1"); // prev week: u1 is a returning asker
+  ask(week - 28 * DAY, "u2"); // the oldest instant that still makes u2 a returning asker
+  ask(week - 28 * DAY - 1, "u3"); // too old: u3 is not
+  st.logAsk({ ts: now, groupId: "g1", kind: "remind", outcome: "ok", ms: 1 });
+  st.logAsk({ ts: now, groupId: "g1", kind: "remind", outcome: "empty", ms: 1 });
+  st.logAsk({ ts: week - 1, groupId: "g1", kind: "remind", outcome: "ok", ms: 1 });
+  st.close();
+  const s = readStats(file, now);
+  assert.deepEqual({ ...s, days: s.days.filter((d) => d.n) }, {
+    counted: true, since: week - 28 * DAY - 1,
+    asks: { now: 4, prev: 1 }, askers: 3, returning: 2, reminders: 1, okRate: 0.75,
+    messages: { now: 2, prev: 1 }, activeGroups: 1,
+    groups: [{ id: "g1", name: "Nhóm A", messages: 2, asks: 3, askers: 2, lastTs: now }, { id: "g2", name: null, messages: 0, asks: 0, askers: 0, lastTs: week - 20 * DAY }],
+    direct: { asks: 1, askers: 1 },
+    days: [{ day: "2026-12-09", n: 1 }, { day: "2026-12-10", n: 1 }, { day: "2026-12-15", n: 1 }, { day: "2026-12-16", n: 2 }],
+  });
+  assert.deepEqual([s.days.length, s.days[0].day, s.days[29].day], [30, "2026-11-17", "2026-12-16"]);
+  assert.doesNotMatch(JSON.stringify(s), /nội dung|An|Bình|u1|u2|u3/);
+
+  const db = new DatabaseSync(file);
+  db.exec("DROP TABLE asks"); // a store from before the bot counted
+  db.close();
+  const old = readStats(file, now);
+  assert.deepEqual([old.counted, old.since, old.asks, old.okRate, old.messages], [false, null, { now: 0, prev: 0 }, null, { now: 2, prev: 1 }]);
 });

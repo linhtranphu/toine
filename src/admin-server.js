@@ -8,7 +8,7 @@ import { listTenants, addTenant, setClaudeCredential, removeTenant, pinAccount, 
 import { credentialKind } from "./claude.js";
 import { isPm2SafeName } from "./pm2.js";
 import { describeError } from "./describe-error.js";
-import { readAccess, saveDefault, saveGroup, readMemos, clearMemos } from "./access-db.js";
+import { readAccess, saveDefault, saveGroup, readMemos, clearMemos, readStats } from "./access-db.js";
 import { STALE_MS } from "./alerts.js";
 import { ZALO_TOKEN_RE } from "./zalo-bot.js";
 import { readInstructions, writeInstructions, MAX_INSTRUCTIONS } from "./instructions.js";
@@ -174,6 +174,11 @@ td a.name{font-weight:600}
 .sections .card{margin:0;min-width:0;overflow-wrap:anywhere}
 .sections .row{margin-top:10px}
 .sections a{word-break:break-all}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px;margin-bottom:20px}
+.stats .card{margin:0}
+.stats b{display:block;font-size:26px;font-weight:650;line-height:1.2}
+.bars{display:flex;align-items:flex-end;gap:2px;height:120px;border-bottom:1px solid var(--border)}
+.bars i{flex:1;min-height:1px;background:var(--accent);border-radius:2px 2px 0 0}
 .tabs{display:flex;gap:4px;overflow-x:auto;margin:0 0 20px;border-bottom:1px solid var(--border)}
 .tabs a{padding:8px 12px;white-space:nowrap;color:var(--muted);border-bottom:2px solid transparent;margin-bottom:-1px}
 .tabs a[aria-current]{color:var(--text);border-color:var(--accent);font-weight:600}
@@ -328,7 +333,7 @@ ${notice(msg)}<div class="card"><h2>Cảnh báo qua Zalo</h2>
 
   // Head of every page of one bot: breadcrumb, name with its state, restart, and the bot's pages as tabs.
   // Everything under /admin/tenants/<name> shows this bot only: these are the pages a vendor account will get.
-  const TABS = [["", "Tổng quan"], ["access", "Quyền hỏi"], ["memos", "Ghi nhớ"], ["instructions", "Chỉ dẫn"], ["settings", "Cấu hình"]];
+  const TABS = [["", "Tổng quan"], ["stats", "Thống kê"], ["access", "Quyền hỏi"], ["memos", "Ghi nhớ"], ["instructions", "Chỉ dẫn"], ["settings", "Cấu hình"]];
   const botHead = (name, at, msg) => {
     const n = esc(name);
     const t = listTenants(dataDir).find((x) => x.name === name);
@@ -413,6 +418,42 @@ ${list(g.members.map((m) => box(m, m.allowed)))}
 ${list(data.people.map((p) => box(p, p.isDefault)))}
 <button class="primary">Lưu</button></form></div>
 ${groups}`));
+  };
+
+  const num = (n) => n.toLocaleString("vi-VN");
+  const dayText = new Intl.DateTimeFormat("vi-VN", { timeZone: "Asia/Ho_Chi_Minh", dateStyle: "short" });
+  // How much the bot is used: counts only. No message, no question, and no person's name ever reaches this page.
+  const statsPage = (name, msg) => {
+    const s = readStats(path.join(dataDir, name, "messages.sqlite"), now());
+    const head = botHead(name, "stats", msg);
+    if (!s) return page("Thống kê", shell(`${head}<div class="card"><p class="muted" style="margin:0">Bot này chưa có dữ liệu. Hãy khởi động (lại) bot rồi quay lại.</p></div>`));
+    const diff = (v) => (v.now === v.prev ? "bằng 7 ngày trước đó" : `${v.now > v.prev ? "▲" : "▼"} ${num(Math.abs(v.now - v.prev))} so với 7 ngày trước đó`);
+    const tile = (value, label, sub = "") => `<div class="card"><b>${value}</b>${label}${sub ? `<br><small>${sub}</small>` : ""}</div>`;
+    const top = Math.max(1, ...s.days.map((d) => d.n));
+    const total = s.days.reduce((n, d) => n + d.n, 0);
+    const short = (day) => `${day.slice(8)}/${day.slice(5, 7)}`;
+    const note = !s.counted ? "Bot đang chạy bản chưa đếm câu hỏi. Hãy khởi động lại bot; các số về câu hỏi bên dưới được đếm từ lúc đó."
+      : s.since === null ? "Chưa có câu hỏi nào kể từ khi bot bắt đầu đếm."
+      : `Câu hỏi và lần nhắc việc được đếm từ ${esc(dayText.format(s.since))}. Số tin nhắn có từ khi bot vào group.`;
+    const rows = s.groups.map((g) => `<tr><td>${esc(g.name?.trim() ? g.name : g.id)}</td><td>${num(g.messages)}</td><td>${num(g.asks)}</td><td>${num(g.askers)}</td><td>${esc(dayText.format(g.lastTs))}</td></tr>`).join("\n")
+      + (s.direct.asks ? `\n<tr><td>Chat riêng với bot</td><td>–</td><td>${num(s.direct.asks)}</td><td>${num(s.direct.askers)}</td><td>–</td></tr>` : "");
+    return page("Thống kê", shell(`${head}<p class="muted">${note} Trang này chỉ đếm, không hiện nội dung tin nhắn hay câu hỏi.</p>
+<h2>7 ngày qua</h2>
+<div class="stats">
+${tile(num(s.asks.now), "câu hỏi", diff(s.asks))}
+${tile(num(s.askers), "người hỏi")}
+${tile(num(s.returning), "người quay lại", "đã từng hỏi trong 4 tuần trước đó")}
+${tile(num(s.reminders), "lần nhắc việc")}
+${tile(num(s.messages.now), "tin đã theo dõi", diff(s.messages))}
+${tile(`${num(s.activeGroups)} / ${num(s.groups.length)}`, "group có tin mới")}
+${tile(s.okRate === null ? "–" : `${Math.round(s.okRate * 100)}%`, "câu hỏi trả lời được")}
+</div>
+<div class="card"><h2>Câu hỏi theo ngày, 30 ngày qua</h2>
+<div class="bars" role="img" aria-label="${num(total)} câu hỏi trong 30 ngày, ngày nhiều nhất ${num(top * (total > 0))} câu">${s.days.map((d) => `<i style="height:${Math.round((d.n / top) * 100)}%" title="${short(d.day)}: ${d.n}"></i>`).join("")}</div>
+<p class="muted row" style="justify-content:space-between;margin:4px 0 0"><span>${short(s.days[0].day)}</span><span>${short(s.days[29].day)}</span></p>
+<details><summary>Số từng ngày</summary><p>${s.days.filter((d) => d.n).map((d) => `${short(d.day)}: ${d.n}`).join(" · ") || "Chưa có câu hỏi nào."}</p></details></div>
+${s.groups.length ? `<div class="card table"><table><thead><tr><th>Group</th><th>Tin 7 ngày</th><th>Câu hỏi 7 ngày</th><th>Người hỏi</th><th>Tin gần nhất</th></tr></thead>
+<tbody>${rows}</tbody></table></div>` : ""}`));
   };
 
   const memoTime = new Intl.DateTimeFormat("vi-VN", { timeZone: "Asia/Ho_Chi_Minh", dateStyle: "short", timeStyle: "short" });
@@ -685,12 +726,12 @@ ${SETTINGS.map(([k, def, label, min, max]) => `<label>${label} <small class="mut
       if (ins[1] !== undefined && !name) return send(res, 404);
       return send(res, 200, HTML, instructionsPage(name, new URLSearchParams(query).get("msg")));
     }
-    const a = /^\/admin\/tenants\/([^/]+)\/(access|memos)$/.exec(p);
+    const a = /^\/admin\/tenants\/([^/]+)\/(access|memos|stats)$/.exec(p);
     if (a) {
       if (!auth.check(sidOf(req))) return redirect(res); // before the tenant lookup: anonymous callers must not learn which bots exist
       const name = tenantFrom(a[1]);
       if (!name) return send(res, 404);
-      return send(res, 200, HTML, (a[2] === "memos" ? memosPage : accessPage)(name, new URLSearchParams(query).get("msg")));
+      return send(res, 200, HTML, ({ memos: memosPage, stats: statsPage }[a[2]] ?? accessPage)(name, new URLSearchParams(query).get("msg")));
     }
     // The bot's fixed link: starts (or rejoins) a login that only the pinned Zalo account can complete, then hands over to /q.
     const l = /^\/l\/([0-9a-f]{32})$/.exec(p);
