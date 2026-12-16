@@ -34,7 +34,7 @@ const MESSAGES = {
   "qr-created": "Đã tạo link QR.",
   "qr-busy": "Bot này đang có một lần đăng nhập chưa xong.",
   "qr-failed": "Không tạo được link QR. Xem log của máy chủ.",
-  confirmed: "Đã xác nhận — xem cột đăng nhập QR để biết kết quả.",
+  confirmed: "Đã xác nhận — xem mục Phiên Zalo để biết kết quả.",
   cancelled: "Đã hủy đăng nhập.",
   "nothing-to-confirm": "Không có đăng nhập nào đang chờ xác nhận.",
   restarted: "Đã khởi động lại bot.",
@@ -51,12 +51,12 @@ const MESSAGES = {
   "delete-failed": "Không xóa được bot. Xem log của máy chủ.",
   "link-rotated": "Đã đổi link cố định. Link cũ không còn dùng được.",
   "link-failed": "Không đổi được link cố định.",
-  "alert-code": "Đã tạo mã cảnh báo — xem mục Cảnh báo Zalo của bot.",
+  "alert-code": "Đã tạo mã cảnh báo — xem mục Cảnh báo Zalo bên dưới.",
   "alert-code-failed": "Không tạo được mã cảnh báo.",
   "alert-off": "Đã tắt cảnh báo Zalo cho bot này.",
   "alert-on": "Đã bật cảnh báo Zalo cho bot này.",
   "alert-toggle-failed": "Không đổi được cảnh báo.",
-  "zalobot-saved": "Đã lưu token bot Zalo. Cảnh báo đã bật: bấm \"Tạo mã cảnh báo\" ở từng bot để đăng ký người nhận.",
+  "zalobot-saved": "Đã lưu token bot Zalo. Cảnh báo đã bật: bấm \"Tạo mã cảnh báo\" ở trang của từng bot để đăng ký người nhận.",
   "zalobot-failed": "Không lưu được token bot Zalo. Token chỉ gồm chữ, số và các dấu : . _ -",
   "zalobot-rejected": "Zalo không nhận token này (sai, hoặc đã bị reset). Token chưa được lưu.",
   "zalobot-network": "Không kết nối được tới Zalo để kiểm tra token. Token chưa được lưu, hãy thử lại.",
@@ -102,7 +102,7 @@ const send = (res, code, extra = {}, body = "") => {
   res.end(body);
 };
 // msg is always one of the fixed codes above.
-const redirect = (res, msg, extra = {}) => send(res, 303, { Location: msg ? `/admin?msg=${msg}` : "/admin", ...extra });
+const redirect = (res, msg, extra = {}, to = "/admin") => send(res, 303, { Location: msg ? `${to}?msg=${msg}` : to, ...extra });
 
 const sidOf = (req) => {
   for (const part of (req.headers.cookie ?? "").split(";")) {
@@ -140,38 +140,43 @@ async function readForm(req, limit = MAX_BODY) {
 }
 
 // Inline only: the CSP allows no external stylesheet or font.
-const STYLE = `:root{--bg:#f6f7f9;--card:#fff;--text:#1f2328;--muted:#656d76;--border:#d8dee4;--accent:#0969da;--on-accent:#fff;--ok:#1a7f37;--ok-bg:#dafbe1;--err:#cf222e;--err-bg:#ffebe9}
-@media (prefers-color-scheme:dark){:root{--bg:#0d1117;--card:#161b22;--text:#e6edf3;--muted:#8d96a0;--border:#30363d;--accent:#2f81f7;--ok:#3fb950;--ok-bg:#12261e;--err:#f85149;--err-bg:#2d1214}}
+const STYLE = `:root{--bg:#f4f6f8;--card:#fff;--text:#18202a;--muted:#5b6673;--border:#dde2e8;--accent:#1f5fd0;--on-accent:#fff;--ok:#17703a;--ok-bg:#dff5e6;--err:#c22030;--err-bg:#fdeaea;--warn:#7a5200;--warn-bg:#fff1cc;--side:#111a27;--side-text:#c5cedb;--side-on:#22324a}
+@media (prefers-color-scheme:dark){:root{--bg:#0c1118;--card:#141b25;--text:#e4eaf1;--muted:#8a95a3;--border:#263140;--accent:#3b7cf0;--ok:#42c26b;--ok-bg:#11281b;--err:#ff6b6b;--err-bg:#2e1416;--warn:#e3b341;--warn-bg:#2e2410;--side:#080c12;--side-on:#18222f}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-header{background:var(--card);border-bottom:1px solid var(--border)}
-.bar,main{max-width:1080px;margin:auto;padding:10px 16px}
-.bar{display:flex;align-items:center;gap:4px 16px;flex-wrap:wrap}
-.brand{font-weight:600;font-size:16px;margin-right:auto}
-.bar nav{display:flex;gap:4px}
-.bar nav a{padding:6px 10px;border-radius:6px;color:var(--text)}
-.bar nav a[aria-current]{background:var(--bg);font-weight:600}
-main{padding-top:24px;padding-bottom:32px}
-h1{font-size:20px;margin:0 0 16px}
+.app{display:grid;grid-template-columns:220px minmax(0,1fr);min-height:100vh}
+.side{background:var(--side);color:var(--side-text);display:flex;flex-direction:column;gap:4px;padding:16px 12px;position:sticky;top:0;height:100vh}
+.brand{color:#fff;font-weight:700;font-size:17px;letter-spacing:.02em;padding:4px 10px 16px}
+.brand small{display:block;font-weight:400;font-size:12px;color:var(--side-text);letter-spacing:0}
+.side nav{display:flex;flex-direction:column;gap:2px;flex:1}
+.side nav a{padding:8px 10px;border-radius:6px;color:var(--side-text);white-space:nowrap}
+.side nav a:hover{background:var(--side-on);text-decoration:none}
+.side nav a[aria-current]{background:var(--side-on);color:#fff;font-weight:600;box-shadow:inset 3px 0 var(--accent)}
+.side button{width:100%;background:transparent;border-color:var(--side-on);color:var(--side-text)}
+.side button:hover{background:var(--side-on)}
+.side a:focus-visible,.side button:focus-visible{outline-color:#fff}
+main{padding:24px 32px 40px;max-width:1180px;width:100%}
+.crumb{color:var(--muted);font-size:13px;margin:0 0 6px}
+.head{display:flex;align-items:center;justify-content:space-between;gap:8px 12px;flex-wrap:wrap;margin:0 0 16px}
+.head h1{margin:0;overflow-wrap:anywhere}
+h1{font-size:22px;font-weight:650;margin:0 0 16px}
 h2{font-size:15px;margin:0 0 12px}
 .card{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:16px;margin-bottom:20px}
-h3{font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin:0 0 8px}
-.group{font-size:13px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin:28px 0 12px}
-.bot-head{display:flex;align-items:center;justify-content:space-between;gap:8px 12px;flex-wrap:wrap;margin-bottom:12px}
-.bot-head h2{margin:0;font-size:17px;overflow-wrap:anywhere}
-.sections{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:12px}
-.sec{border:1px solid var(--border);border-radius:6px;padding:12px;min-width:0;overflow-wrap:anywhere}
-.sec .row{margin-top:10px}
-.sec a{word-break:break-all}
-a.btn{display:inline-block;border:1px solid var(--border);border-radius:6px;padding:6px 12px;color:var(--text);background:var(--card);white-space:nowrap;word-break:normal}
-a.btn:hover{background:var(--bg);text-decoration:none}
-details.danger{margin-top:12px}
-details.danger summary{cursor:pointer;color:var(--muted);padding:4px 0}
-details.danger form{margin-top:8px}
+.card.danger{border-color:var(--err)}
+.card.table{padding:0;overflow-x:auto}
+table{border-collapse:collapse;width:100%}
+th{text-align:left;font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);background:var(--bg);white-space:nowrap}
+th,td{padding:10px 16px;border-bottom:1px solid var(--border);vertical-align:top;white-space:nowrap}
+tbody tr:last-child td{border-bottom:0}
+tbody tr:hover{background:var(--bg)}
+td a.name{font-weight:600}
+.sections{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;margin-bottom:16px}
+.sections .card{margin:0;min-width:0;overflow-wrap:anywhere}
+.sections .row{margin-top:10px}
+.sections a{word-break:break-all}
 .tabs{display:flex;gap:4px;overflow-x:auto;margin:0 0 20px;border-bottom:1px solid var(--border)}
 .tabs a{padding:8px 12px;white-space:nowrap;color:var(--muted);border-bottom:2px solid transparent;margin-bottom:-1px}
 .tabs a[aria-current]{color:var(--text);border-color:var(--accent);font-weight:600}
-.back{margin:0 0 8px}
 input{font:inherit;color:inherit}
 input[type=password],input[type=url],input[type=text],textarea{background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:6px 10px;min-width:0}
 textarea{font:inherit;color:inherit;width:100%;min-height:220px;resize:vertical}
@@ -187,9 +192,10 @@ form{margin:0}
 .row input{flex:1 1 180px}
 .stack{display:flex;flex-direction:column;gap:12px}
 .stack label{display:flex;flex-direction:column;gap:4px;font-weight:500}
-.badge{display:inline-block;white-space:nowrap;padding:1px 8px;border-radius:999px;font-size:12px;font-weight:500;border:1px solid var(--border);color:var(--muted)}
+.badge{display:inline-block;white-space:nowrap;padding:1px 8px;border-radius:999px;font-size:12px;font-weight:500;border:1px solid var(--border);color:var(--muted);vertical-align:middle}
 .badge.ok{background:var(--ok-bg);color:var(--ok);border-color:transparent}
 .badge.err{background:var(--err-bg);color:var(--err);border-color:transparent}
+.badge.warn{background:var(--warn-bg);color:var(--warn);border-color:transparent}
 .notice{padding:10px 14px;border-radius:6px;margin:0 0 20px;border:1px solid}
 .notice.ok{background:var(--ok-bg);color:var(--ok)}
 .notice.err{background:var(--err-bg);color:var(--err)}
@@ -202,14 +208,20 @@ a:hover{text-decoration:underline}
 label.check{display:flex;gap:8px;align-items:flex-start}
 label.check input{margin-top:3px}
 @media (max-width:720px){
-.bar,main{padding-left:12px;padding-right:12px}
-main{padding-top:16px}
+.app{display:block}
+.side{position:static;height:auto;flex-direction:row;align-items:center;padding:8px 12px;gap:8px;overflow-x:auto}
+.brand{padding:0 4px;font-size:16px}
+.brand small{display:none}
+.side nav{flex-direction:row}
+.side nav a{padding:10px 12px}
+.side nav a[aria-current]{box-shadow:inset 0 -3px var(--accent)}
+.side button{width:auto}
+main{padding:16px 12px 32px}
 input[type=password],input[type=url],input[type=text],textarea{font-size:16px;padding:9px 10px}
-button,a.btn{padding:9px 14px}
+button{padding:9px 14px}
 .card{padding:12px;margin-bottom:14px}
 .sections{grid-template-columns:1fr}
-.wide{display:none}
-.tabs a,.bar nav a{padding:10px 12px}
+.tabs a{padding:10px 12px}
 input[type=checkbox]{width:18px;height:18px;flex:none}
 .checks{grid-template-columns:1fr}
 .checks label{padding:8px 0;overflow-wrap:anywhere}
@@ -223,13 +235,27 @@ const page = (title, body) => `<!doctype html>
 ${body}
 </body></html>`;
 
-// Signed-in pages: top bar with the top-level places and the logout button. at: "bots", "general" or "settings".
-const shell = (body, at = "bots") => `<header><div class="bar"><span class="brand">Toine<span class="wide"> · Quản trị bot</span></span>
-<nav aria-label="Trang"><a href="/admin"${at === "bots" ? ' aria-current="page"' : ""}>Bot</a><a href="/admin/instructions"${at === "general" ? ' aria-current="page"' : ""}>Chỉ dẫn chung</a><a href="/admin/settings"${at === "settings" ? ' aria-current="page"' : ""}>Cấu hình</a></nav>
-<form method="post" action="/admin/logout"><button>Đăng xuất</button></form></div></header>
+const ADMIN_NAV = [["bots", "/admin", "Bot"], ["general", "/admin/instructions", "Chỉ dẫn chung"], ["settings", "/admin/settings", "Cấu hình chung"], ["system", "/admin/system", "Hệ thống"]];
+// Signed-in pages: side bar with the top-level places and the logout button. nav is a parameter: a vendor account will get its own list.
+const shell = (body, at = "bots", nav = ADMIN_NAV) => `<div class="app"><aside class="side"><div class="brand">Toine<small>Quản trị bot</small></div>
+<nav aria-label="Trang">${nav.map(([k, href, label]) => `<a href="${href}"${k === at ? ' aria-current="page"' : ""}>${label}</a>`).join("")}</nav>
+<form method="post" action="/admin/logout"><button>Đăng xuất</button></form></aside>
 <main>
 ${body}
-</main>`;
+</main></div>`;
+
+// Reloads the page it is on when a QR login changes state, unless a field holds text.
+const REFRESH = `<script>
+const state = () => fetch("/admin/state", { cache: "no-store" }).then((r) => r.text());
+const first = state().catch(() => null); // baseline right at load
+setInterval(async () => {
+  try {
+    const [was, now] = [await first, await state()];
+    const busy = [...document.querySelectorAll("input:not([type=hidden])")].some((i) => i === document.activeElement || i.value);
+    if (was !== null && now !== was && !busy) location.replace(location.pathname);
+  } catch {}
+}, 3000);
+</script>`;
 
 const OK_MSGS = new Set(["added", "claude-saved", "qr-created", "confirmed", "cancelled", "restarted", "started", "deleted", "access-saved", "alert-code", "alert-off", "alert-on", "instructions-saved", "settings-saved", "memo-cleared", "zalobot-saved"]);
 const notice = (msg) => (Object.hasOwn(MESSAGES, msg) ? `<p id="msg" class="notice ${OK_MSGS.has(msg) ? "ok" : "err"}" role="status">${esc(MESSAGES[msg])}</p>\n` : "");
@@ -258,8 +284,67 @@ export function createAdminServer({ dataDir, publicUrl, auth, sessions, checkCre
     return isTenantName(name) && listTenants(dataDir).some((t) => t.name === name) ? name : null;
   };
 
-  const row = (t, s) => {
-    const n = esc(t.name);
+  const badgeOf = (t) => {
+    const st = t.status;
+    return !st ? ["", "Chưa chạy"] : !st.ok ? ["err", "Sự cố"] : now() - st.at.getTime() > STALE_MS ? ["err", "Không phản hồi"] : ["ok", "Đang chạy"];
+  };
+
+  // Admin only: every bot in one table. Nothing here acts on a bot; the name links to the bot's own pages.
+  const dashboard = (msg) => {
+    const status = new Map(sessions.status().map((s) => [s.tenant, s]));
+    const rows = listTenants(dataDir).map((t) => {
+      const n = esc(t.name);
+      const [cls, text] = badgeOf(t);
+      const c = t.claude;
+      const flags = `${status.get(t.name)?.state === "confirming" ? ' <span class="badge warn">Chờ xác nhận</span>' : ""}${alertsEnabled() && t.alert.failAt !== null ? ' <span class="badge err">Cảnh báo lỗi</span>' : ""}`;
+      // name is the recipient's Zalo display name: their own text, always escaped
+      const alert = !alertsEnabled() ? "" : `<td>${t.alert.chatId ? `${esc(t.alert.name || "đã đăng ký")}${t.alert.off ? " (đang tắt)" : ""}` : `<span class="muted">chưa có ai</span>`}</td>`;
+      return `<tr data-bot="${n}"><td><a class="name" href="/admin/tenants/${n}">${n}</a>${flags}</td>
+<td><span class="badge ${cls}">${text}</span></td>
+<td>${t.hasSession ? `có <small>${time(t.sessionSavedAt)}</small>` : `<span class="muted">chưa</span>`}</td>
+<td>${c ? `${c.kind === "pro" ? "Pro" : "API key"} …${esc(c.last4)}` : `<span class="muted">chưa có</span>`}</td>${alert}</tr>`;
+    }).join("\n");
+    return page("Bot · Toine", shell(`<h1>Bot</h1>
+${notice(msg)}<div class="card table"><table>
+<thead><tr><th>Tên</th><th>Trạng thái</th><th>Phiên Zalo</th><th>Claude</th>${alertsEnabled() ? "<th>Cảnh báo</th>" : ""}</tr></thead>
+<tbody>
+${rows || `<tr><td colspan="5" class="muted">Chưa có bot nào. Thêm bot ở bên dưới.</td></tr>`}
+</tbody></table></div>
+<div class="card"><h2>Thêm bot</h2>
+<form method="post" action="/admin/tenants" class="row">
+<input type="text" name="name" placeholder="Tên bot" aria-label="Tên bot" required maxlength="64" pattern="[A-Za-z0-9_\\-]+" autocomplete="off">
+<button class="primary">Thêm bot</button></form>
+<p class="muted" style="margin:8px 0 0">Tên chỉ gồm chữ, số, - và _ (tối đa 64 ký tự).</p></div>
+${REFRESH}`));
+  };
+
+  // Admin only: what belongs to the whole installation, not to one bot.
+  const systemPage = (msg) => page("Hệ thống · Toine", shell(`<h1>Hệ thống</h1>
+${notice(msg)}<div class="card"><h2>Cảnh báo qua Zalo</h2>
+<p class="muted" style="margin:0 0 8px">${!alertsEnabled() ? "Chưa có token: chưa có cảnh báo nào được gửi." : alertsProblem() ? `<b>Kênh cảnh báo đang lỗi (${esc(alertsProblem())})</b>: bot không nhận được tin đăng ký và có thể không gửi được cảnh báo. Trang tự thử lại; mã 401 là token đã bị reset: dán token mới.` : "Đã có token: cảnh báo đang bật. Dán token mới để thay."} Token lấy từ OA "Zalo Bot Manager" trong Zalo (chọn "Tạo bot"). Token không bao giờ hiện lại ở đây.</p>
+<form method="post" action="/admin/zalobot" class="row">
+<input type="password" name="token" placeholder="Token bot Zalo" aria-label="Token bot Zalo" required maxlength="200" autocomplete="off">
+<button class="primary">Lưu token</button></form></div>`, "system"));
+
+  // Head of every page of one bot: breadcrumb, name with its state, restart, and the bot's pages as tabs.
+  // Everything under /admin/tenants/<name> shows this bot only: these are the pages a vendor account will get.
+  const TABS = [["", "Tổng quan"], ["access", "Quyền hỏi"], ["memos", "Ghi nhớ"], ["instructions", "Chỉ dẫn"], ["settings", "Cấu hình"]];
+  const botHead = (name, at, msg) => {
+    const n = esc(name);
+    const t = listTenants(dataDir).find((x) => x.name === name);
+    const [cls, text] = badgeOf(t);
+    const own = { instructions: readInstructions(instructionsFile(name)), settings: Object.keys(savedSettings(settingsFile(name))).length };
+    const restart = t.hasSession && isPm2SafeName(name) ? `<form method="post" action="/admin/tenants/${n}/restart"><button>Khởi động lại bot</button></form>` : "";
+    return `<p class="crumb"><a href="/admin">Bot</a> › ${n}${at ? ` › ${TABS.find((x) => x[0] === at)[1]}` : ""}</p>
+<div class="head"><h1>${n} <span class="badge ${cls}">${text}</span></h1>${restart}</div>
+<nav class="tabs" aria-label="Trang của bot">${TABS.map(([k, label]) => `<a href="/admin/tenants/${n}${k ? `/${k}` : ""}"${k === at ? ' aria-current="page"' : ""}>${label}${own[k] ? " (riêng)" : ""}</a>`).join("")}</nav>
+${notice(msg)}`;
+  };
+
+  const overviewPage = (name, msg) => {
+    const t = listTenants(dataDir).find((x) => x.name === name);
+    const s = sessions.status().find((x) => x.tenant === name);
+    const n = esc(name);
     const action = (what) => `/admin/tenants/${n}/${what}`;
     const c = t.claude;
     const claude = c
@@ -289,73 +374,29 @@ export function createAdminServer({ dataDir, publicUrl, auth, sessions, checkCre
       login += `<br><small>Link cố định (chỉ tài khoản Zalo ${esc(t.zaloUid)} quét được, không cần xác nhận):</small> <a href="${esc(link)}">${esc(link)}</a>
 <form method="post" action="${action("newlink")}" class="row" style="margin-top:6px"><button>Đổi link</button></form>`;
     }
-    const restart = t.hasSession && isPm2SafeName(t.name) ? `<form method="post" action="${action("restart")}"><button>Khởi động lại bot</button></form>` : "";
-    const badge = !st ? ["", "Chưa chạy"] : !st.ok ? ["err", "Sự cố"] : now() - st.at.getTime() > STALE_MS ? ["err", "Không phản hồi"] : ["ok", "Đang chạy"];
-    return `<section class="card" data-bot="${n}">
-<div class="bot-head"><h2>${n} <span class="badge ${badge[0]}">${badge[1]}</span></h2>${restart}</div>
-<div class="sections">
-<div class="sec"><h3>Trạng thái</h3><div data-part="status">${status}</div></div>
-<div class="sec"><h3>Phiên Zalo</h3>${t.hasSession ? `<span class="badge ok">có</span> <small>${time(t.sessionSavedAt)}</small>` : `<span class="badge">chưa</span>`}
+    return page(`${name} · Toine`, shell(`${botHead(name, "", msg)}<div class="sections" data-bot="${n}">
+<section class="card"><h2>Trạng thái</h2><div data-part="status">${status}</div></section>
+<section class="card"><h2>Phiên Zalo</h2>${t.hasSession ? `<span class="badge ok">có</span> <small>${time(t.sessionSavedAt)}</small>` : `<span class="badge">chưa</span>`}
 ${login ? `<div data-part="login" style="margin-top:8px">${login}</div>` : ""}
-<div class="row"><form method="post" action="${action("qr")}"><button>Tạo link QR</button></form></div></div>
-<div class="sec"><h3>Claude</h3>${claude}
-<form method="post" action="${action("claude")}" class="row"><input type="password" name="credential" autocomplete="new-password" placeholder="sk-ant-oat… hoặc sk-ant-api…" aria-label="Token hoặc API key Claude" required> <button>${c ? "Đổi Claude" : "Lưu Claude"}</button></form></div>
-${alertsEnabled() ? `<div class="sec"><h3>Cảnh báo Zalo</h3><div data-part="alert">${alert}</div>
+<div class="row"><form method="post" action="${action("qr")}"><button>Tạo link QR</button></form></div></section>
+<section class="card"><h2>Claude</h2>${claude}
+<form method="post" action="${action("claude")}" class="row"><input type="password" name="credential" autocomplete="new-password" placeholder="sk-ant-oat… hoặc sk-ant-api…" aria-label="Token hoặc API key Claude" required> <button>${c ? "Đổi Claude" : "Lưu Claude"}</button></form></section>
+${alertsEnabled() ? `<section class="card"><h2>Cảnh báo Zalo</h2><div data-part="alert">${alert}</div>
 <div class="row"><form method="post" action="${action("alertcode")}"><button>Tạo mã cảnh báo</button></form>
-${t.alert.chatId ? `<form method="post" action="${action("alerttoggle")}"><input type="hidden" name="off" value="${t.alert.off ? "0" : "1"}"><button>${t.alert.off ? "Bật cảnh báo" : "Tắt cảnh báo"}</button></form>` : ""}</div></div>` : ""}
-<div class="sec"><h3>Trả lời trong group</h3><span class="muted">Ai được hỏi và group nào được đọc ảnh, bot đang nhớ gì, bot trả lời theo chỉ dẫn nào.</span>
-<div class="row"><a class="btn" href="${action("access")}">Quyền hỏi</a> <a class="btn" href="${action("memos")}">Ghi nhớ</a> <a class="btn" href="${action("instructions")}">Chỉ dẫn${readInstructions(path.join(dataDir, t.name, "instructions.txt")) ? " (riêng)" : ""}</a> <a class="btn" href="${action("settings")}">Cấu hình${Object.keys(savedSettings(path.join(dataDir, t.name, "settings.json"))).length ? " (riêng)" : ""}</a></div></div>
+${t.alert.chatId ? `<form method="post" action="${action("alerttoggle")}"><input type="hidden" name="off" value="${t.alert.off ? "0" : "1"}"><button>${t.alert.off ? "Bật cảnh báo" : "Tắt cảnh báo"}</button></form>` : ""}</div></section>` : ""}
 </div>
-<details class="danger"><summary>Xóa bot này</summary>
-<form method="post" action="${action("delete")}" class="row"><input type="text" name="confirm" placeholder="gõ tên bot để xóa" aria-label="Gõ tên bot để xóa" required autocomplete="off"> <button class="danger">Xóa bot</button></form></details>
-</section>`;
+<section class="card danger"><h2>Vùng nguy hiểm</h2>
+<p class="muted" style="margin:0 0 8px">Xóa bot sẽ dừng bot và gỡ nó khỏi trang. Dữ liệu của nó còn trong thư mục .deleted-… trên máy chủ.</p>
+<form method="post" action="${action("delete")}" class="row"><input type="text" name="confirm" placeholder="gõ tên bot để xóa" aria-label="Gõ tên bot để xóa" required autocomplete="off"> <button class="danger">Xóa bot</button></form></section>
+${REFRESH}`));
   };
-
-  const dashboard = (msg) => {
-    const status = new Map(sessions.status().map((s) => [s.tenant, s]));
-    const rows = listTenants(dataDir).map((t) => row(t, status.get(t.name))).join("\n");
-    return page("Trang admin", shell(`<h1>Bot</h1>
-${notice(msg)}${rows || `<div class="card"><p class="muted" style="margin:0">Chưa có bot nào. Thêm bot ở bên dưới.</p></div>`}
-<h2 class="group">Cài đặt chung</h2>
-<div class="card"><h2>Thêm bot</h2>
-<form method="post" action="/admin/tenants" class="row">
-<input type="text" name="name" placeholder="Tên bot" aria-label="Tên bot" required maxlength="64" pattern="[A-Za-z0-9_\\-]+" autocomplete="off">
-<button class="primary">Thêm bot</button></form>
-<p class="muted" style="margin:8px 0 0">Tên chỉ gồm chữ, số, - và _ (tối đa 64 ký tự).</p></div>
-<div class="card"><h2>Cảnh báo qua Zalo</h2>
-<p class="muted" style="margin:0 0 8px">${!alertsEnabled() ? "Chưa có token: chưa có cảnh báo nào được gửi." : alertsProblem() ? `<b>Kênh cảnh báo đang lỗi (${esc(alertsProblem())})</b>: bot không nhận được tin đăng ký và có thể không gửi được cảnh báo. Trang tự thử lại; mã 401 là token đã bị reset: dán token mới.` : "Đã có token: cảnh báo đang bật. Dán token mới để thay."} Token lấy từ OA "Zalo Bot Manager" trong Zalo (chọn "Tạo bot"). Token không bao giờ hiện lại ở đây.</p>
-<form method="post" action="/admin/zalobot" class="row">
-<input type="password" name="token" placeholder="Token bot Zalo" aria-label="Token bot Zalo" required maxlength="200" autocomplete="off">
-<button class="primary">Lưu token</button></form></div>
-<div class="card"><h2>Chỉ dẫn chung</h2>
-<p class="muted" style="margin:0 0 8px">Cách trả lời áp dụng cho mọi bot; từng bot có thể bổ sung chỉ dẫn riêng.</p>
-<a class="btn" href="/admin/instructions">Chỉ dẫn chung cho mọi bot</a></div>
-<script>
-const state = () => fetch("/admin/state", { cache: "no-store" }).then((r) => r.text());
-const first = state().catch(() => null); // baseline right at load
-setInterval(async () => {
-  try {
-    const [was, now] = [await first, await state()];
-    const busy = [...document.querySelectorAll("input:not([type=hidden])")].some((i) => i === document.activeElement || i.value);
-    if (was !== null && now !== was && !busy) location.replace("/admin");
-  } catch {}
-}, 3000);
-</script>`));
-  };
-
-  // Head of a bot's page: back link, title, and the bot's three pages as tabs. n is the escaped name.
-  const TABS = [["access", "Quyền hỏi"], ["memos", "Ghi nhớ"], ["instructions", "Chỉ dẫn"], ["settings", "Cấu hình"]];
-  const botHead = (n, at, msg) => `<p class="back"><a href="/admin">← Danh sách bot</a></p>
-<h1>${TABS.find((x) => x[0] === at)[1]} — ${n}</h1>
-<nav class="tabs" aria-label="Trang của bot">${TABS.map(([k, label]) => `<a href="/admin/tenants/${n}/${k}"${k === at ? ' aria-current="page"' : ""}>${label}</a>`).join("")}</nav>
-${notice(msg)}`;
 
   // shortcut: one page with every group and member, no pagination, and each load scans all of messages synchronously (about 3.6 s at
   // 300k rows, blocking the whole admin server meanwhile); upgrade to a members table or a sender index kept by the bot when stores grow.
   const accessPage = (name, msg) => {
     const n = esc(name);
     const data = readAccess(path.join(dataDir, name, "messages.sqlite"));
-    const head = botHead(n, "access", msg);
+    const head = botHead(name, "access", msg);
     if (!data) return page("Quyền hỏi", shell(`${head}<div class="card"><p class="muted" style="margin:0">Bot này chưa chạy lần nào nên chưa có dữ liệu. Hãy khởi động bot rồi quay lại.</p></div>`));
     const label = (x) => esc(x.name?.trim() ? x.name : x.id); // null or blank name: the id
     const box = (p, checked) => `<label><input type="checkbox" name="user_id" value="${esc(p.id)}"${checked ? " checked" : ""}> ${label(p)} <small>(${esc(p.id)})</small></label>`;
@@ -386,7 +427,7 @@ ${groups}`));
 <p class="muted">Đã ghi nhớ tới ${esc(memoTime.format(m.uptoTs))} · ${m.chars} ký tự</p>
 ${forget(m.id, "Xóa ghi nhớ của group này")}</div>`).join("\n")}
 ${memos.length > 1 ? `<div class="card">${forget(null, "Xóa ghi nhớ của mọi group")}</div>` : ""}`;
-    return page("Ghi nhớ", shell(`${botHead(n, "memos", msg)}<p class="muted">Bot gửi tin gốc của group cho Claude ở mỗi câu hỏi. Khi phần tin chưa ghi nhớ của một group vượt 150.000 ký tự, bot tóm các tin cũ hơn 3 ngày thành một bản ghi nhớ và từ đó không gửi lại các tin ấy nữa; group ít tin thì không bị tóm tắt. Nội dung bản ghi nhớ không hiện ở đây. Nếu bot nhắc việc đã xong hoặc nhớ sai, hãy xóa bản ghi nhớ của group đó: bot đọc lại tin gốc và ghi nhớ lại từ đầu.</p>
+    return page("Ghi nhớ", shell(`${botHead(name, "memos", msg)}<p class="muted">Bot gửi tin gốc của group cho Claude ở mỗi câu hỏi. Khi phần tin chưa ghi nhớ của một group vượt 150.000 ký tự, bot tóm các tin cũ hơn 3 ngày thành một bản ghi nhớ và từ đó không gửi lại các tin ấy nữa; group ít tin thì không bị tóm tắt. Nội dung bản ghi nhớ không hiện ở đây. Nếu bot nhắc việc đã xong hoặc nhớ sai, hãy xóa bản ghi nhớ của group đó: bot đọc lại tin gốc và ghi nhớ lại từ đầu.</p>
 ${body}`));
   };
 
@@ -397,7 +438,7 @@ ${body}`));
     const inEffect = name
       ? `<div class="card"><h2>Chỉ dẫn chung ${general ? "" : "(mặc định có sẵn) "}— luôn áp dụng cho bot này</h2><pre>${esc(general ?? DEFAULT_INSTRUCTIONS)}</pre></div>`
       : `<div class="card"><h2>Mặc định có sẵn — dùng khi ô trên để trống</h2><pre>${esc(DEFAULT_INSTRUCTIONS)}</pre></div>`;
-    return page("Chỉ dẫn", shell(`${name ? botHead(esc(name), "instructions", msg) : `<h1>Chỉ dẫn chung cho mọi bot</h1>\n${notice(msg)}`}<p class="muted">Chỉ dẫn cho bot biết cách trả lời khi được hỏi trong group (vai trò, giọng văn, việc cần chú ý). ${name ? "Nội dung ở đây được thêm vào sau chỉ dẫn chung: bot vẫn theo chỉ dẫn chung, chỗ nào mâu thuẫn thì chỉ dẫn chung thắng. Để trống thì bot chỉ dùng chỉ dẫn chung." : "Áp dụng cho mọi bot; chỉ dẫn riêng của từng bot chỉ bổ sung thêm."} Tin nhắn trong group không thay đổi được chỉ dẫn này. Không ghi mật khẩu hay token vào đây.</p>
+    return page("Chỉ dẫn", shell(`${name ? botHead(name, "instructions", msg) : `<h1>Chỉ dẫn chung cho mọi bot</h1>\n${notice(msg)}`}<p class="muted">Chỉ dẫn cho bot biết cách trả lời khi được hỏi trong group (vai trò, giọng văn, việc cần chú ý). ${name ? "Nội dung ở đây được thêm vào sau chỉ dẫn chung: bot vẫn theo chỉ dẫn chung, chỗ nào mâu thuẫn thì chỉ dẫn chung thắng. Để trống thì bot chỉ dùng chỉ dẫn chung." : "Áp dụng cho mọi bot; chỉ dẫn riêng của từng bot chỉ bổ sung thêm."} Tin nhắn trong group không thay đổi được chỉ dẫn này. Không ghi mật khẩu hay token vào đây.</p>
 <div class="card"><form method="post" action="${name ? `/admin/tenants/${esc(name)}/instructions` : "/admin/instructions"}" class="stack">
 <textarea name="instructions" maxlength="${MAX_INSTRUCTIONS}" aria-label="Chỉ dẫn">${esc(readInstructions(instructionsFile(name)) ?? "")}</textarea>
 <div><button class="primary">Lưu</button></div></form></div>
@@ -409,7 +450,7 @@ ${inEffect}`, name ? "bots" : "general"));
   const settingsPage = (name, msg) => {
     const now = savedSettings(settingsFile(name));
     const base = name ? readSettings(settingsFile(null)) : readSettings(); // what an empty box falls back to
-    return page("Cấu hình", shell(`${name ? botHead(esc(name), "settings", msg) : `<h1>Cấu hình chung cho mọi bot</h1>\n${notice(msg)}`}<p class="muted">${name ? "Cấu hình riêng của bot này. Ô để trống thì bot dùng cấu hình chung (giá trị mờ trong ô)." : "Dùng cho mọi bot không có cấu hình riêng ở ô tương ứng. Ô để trống thì dùng giá trị mặc định."} Có hiệu lực từ tin nhắn kế tiếp, không cần khởi động lại.</p>
+    return page("Cấu hình", shell(`${name ? botHead(name, "settings", msg) : `<h1>Cấu hình chung cho mọi bot</h1>\n${notice(msg)}`}<p class="muted">${name ? "Cấu hình riêng của bot này. Ô để trống thì bot dùng cấu hình chung (giá trị mờ trong ô)." : "Dùng cho mọi bot không có cấu hình riêng ở ô tương ứng. Ô để trống thì dùng giá trị mặc định."} Có hiệu lực từ tin nhắn kế tiếp, không cần khởi động lại.</p>
 <div class="card"><form method="post" action="${name ? `/admin/tenants/${esc(name)}/settings` : "/admin/settings"}" class="stack">
 ${SETTINGS.map(([k, def, label, min, max]) => `<label>${label} <small class="muted">(mặc định ${def}${typeof def === "string" ? "" : `; từ ${min} đến ${max}`})</small><small class="muted" style="font-weight:400">${esc(SETTING_HELP[k])}</small><input type="text" name="${k}" value="${esc(String(now[k] ?? ""))}" placeholder="${esc(String(base[k]))}" ${typeof def === "string" ? 'maxlength="64" spellcheck="false" autocapitalize="none"' : 'inputmode="numeric" maxlength="9"'} autocomplete="off"></label>`).join("\n")}
 <div><button class="primary">Lưu</button></div></form></div>`, name ? "bots" : "settings"));
@@ -427,6 +468,7 @@ ${SETTINGS.map(([k, def, label, min, max]) => `<label>${label} <small class="mut
     const form = await readForm(req, isAccess || isInstructions ? MAX_ACCESS_BODY : MAX_BODY);
     if (typeof form === "number") return send(res, form, form === 413 ? { Connection: "close" } : {});
     const field = (k) => (form.get(k) ?? "").trim();
+    const back = (msg) => redirect(res, msg, {}, `/admin/tenants/${name}`); // to the page of the bot just acted on
 
     if (p === "/admin/login") {
       const r = auth.login(form.get("user") ?? "", form.get("password") ?? "");
@@ -455,20 +497,20 @@ ${SETTINGS.map(([k, def, label, min, max]) => `<label>${label} <small class="mut
     }
     if (p === "/admin/zalobot") {
       const token = field("token");
-      if (!ZALO_TOKEN_RE.test(token)) return redirect(res, "zalobot-failed");
+      if (!ZALO_TOKEN_RE.test(token)) return redirect(res, "zalobot-failed", {}, "/admin/system");
       let r;
       try { r = await saveZaloBotToken(token); } catch (e) {
         console.error(describeError(e));
-        return redirect(res, "zalobot-failed");
+        return redirect(res, "zalobot-failed", {}, "/admin/system");
       }
-      return redirect(res, r.ok ? "zalobot-saved" : ["rejected", "network"].includes(r.reason) ? `zalobot-${r.reason}` : "zalobot-failed");
+      return redirect(res, r.ok ? "zalobot-saved" : ["rejected", "network"].includes(r.reason) ? `zalobot-${r.reason}` : "zalobot-failed", {}, "/admin/system");
     }
     if (p === "/admin/tenants") {
       try { addTenant(dataDir, field("name")); } catch (e) {
         if (!ADD_INVALID.includes(e?.message)) console.error(describeError(e));
         return redirect(res, "add-failed");
       }
-      return redirect(res, "added");
+      return redirect(res, "added", {}, `/admin/tenants/${field("name")}`); // next steps are there: QR and Claude
     }
     if (isAccess) {
       // ids are checked against this bot's store by access-db; nothing from the form is echoed back
@@ -488,8 +530,8 @@ ${SETTINGS.map(([k, def, label, min, max]) => `<label>${label} <small class="mut
     if (t[2] === "claude") {
       const value = field("credential");
       const kind = credentialKind(value);
-      if (!kind) return redirect(res, "bad-prefix");
-      if (checking) return redirect(res, "check-busy");
+      if (!kind) return back("bad-prefix");
+      if (checking) return back("check-busy");
       // absolute: the check runs with a temp cwd, where a relative CLAUDE_CONFIG_DIR would land
       const configDir = path.resolve(dataDir, name, "claude");
       let r;
@@ -502,39 +544,39 @@ ${SETTINGS.map(([k, def, label, min, max]) => `<label>${label} <small class="mut
       }
       if (!r?.ok) {
         const i = REASONS.indexOf(r?.reason);
-        return redirect(res, i < 0 ? "check-failed" : `check-failed-${i}`);
+        return back(i < 0 ? "check-failed" : `check-failed-${i}`);
       }
       try { setClaudeCredential(dataDir, name, kind, value); } catch (e) {
         console.error(describeError(e));
-        return redirect(res, "claude-save-failed");
+        return back("claude-save-failed");
       }
-      return redirect(res, "claude-saved");
+      return back("claude-saved");
     }
     if (t[2] === "qr") {
       try { sessions.create(name); } catch (e) {
-        if (e?.message === BUSY) return redirect(res, "qr-busy");
+        if (e?.message === BUSY) return back("qr-busy");
         console.error(describeError(e));
-        return redirect(res, "qr-failed");
+        return back("qr-failed");
       }
-      return redirect(res, "qr-created");
+      return back("qr-created");
     }
     if (t[2] === "restart") {
       // the only command this page runs: fixed pm2 argument lists, the validated tenant name is the one variable
-      if (!isPm2SafeName(name)) return redirect(res, "restart-bad-name"); // a directory made by hand: addTenant refuses these
-      if (!listTenants(dataDir).find((x) => x.name === name)?.hasSession) return redirect(res, "restart-no-session");
-      if (restarting) return redirect(res, "restart-busy");
+      if (!isPm2SafeName(name)) return back("restart-bad-name"); // a directory made by hand: addTenant refuses these
+      if (!listTenants(dataDir).find((x) => x.name === name)?.hasSession) return back("restart-no-session");
+      if (restarting) return back("restart-busy");
       let r;
       restarting = true;
       try { r = await restartBot({ name }); } finally { restarting = false; }
-      if (r?.ok) return redirect(res, r.started ? "started" : "restarted");
-      return redirect(res, Object.hasOwn(MESSAGES, `restart-${r?.reason}`) ? `restart-${r.reason}` : "restart-FAILED");
+      if (r?.ok) return back(r.started ? "started" : "restarted");
+      return back(Object.hasOwn(MESSAGES, `restart-${r?.reason}`) ? `restart-${r.reason}` : "restart-FAILED");
     }
     if (t[2] === "newlink") {
       try { rotateLoginToken(dataDir, name); } catch (e) {
         console.error(describeError(e));
-        return redirect(res, "link-failed");
+        return back("link-failed");
       }
-      return redirect(res, "link-rotated");
+      return back("link-rotated");
     }
     if (t[2] === "forget") {
       return send(res, 303, { Location: `/admin/tenants/${name}/memos?msg=${clearMemos(path.join(dataDir, name, "messages.sqlite"), form.get("group_id")) ? "memo-cleared" : "memo-failed"}` });
@@ -543,39 +585,39 @@ ${SETTINGS.map(([k, def, label, min, max]) => `<label>${label} <small class="mut
       const off = field("off") === "1"; // the form says which state it asks for, so a stale page or a double click cannot flip it back
       try { setAlertOff(dataDir, name, off); } catch (e) {
         console.error(describeError(e));
-        return redirect(res, "alert-toggle-failed");
+        return back("alert-toggle-failed");
       }
-      return redirect(res, off ? "alert-off" : "alert-on");
+      return back(off ? "alert-off" : "alert-on");
     }
     if (t[2] === "alertcode") {
       try { newAlertCode(dataDir, name, now()); } catch (e) {
         console.error(describeError(e));
-        return redirect(res, "alert-code-failed");
+        return back("alert-code-failed");
       }
-      return redirect(res, "alert-code");
+      return back("alert-code");
     }
     if (t[2] === "delete") {
-      if (field("confirm") !== name) return redirect(res, "delete-mismatch");
+      if (field("confirm") !== name) return back("delete-mismatch");
       // a login that finishes later would write its session into a directory that is gone
-      if (sessions.status().some((x) => x.tenant === name && LOGIN_ACTIVE.includes(x.state))) return redirect(res, "delete-busy");
-      if (restarting) return redirect(res, "restart-busy");
+      if (sessions.status().some((x) => x.tenant === name && LOGIN_ACTIVE.includes(x.state))) return back("delete-busy");
+      if (restarting) return back("restart-busy");
       let r = { ok: true }; // a name pm2 cannot take was never started from this page
       if (isPm2SafeName(name)) {
         restarting = true;
         try { r = await removeBot({ name }); } finally { restarting = false; }
       }
       // without pm2 there is no process to stop; any other failure may leave the bot running: keep its directory
-      if (!r?.ok && r?.reason !== "NOT_INSTALLED") return redirect(res, "delete-failed");
+      if (!r?.ok && r?.reason !== "NOT_INSTALLED") return back("delete-failed");
       try { removeTenant(dataDir, name, now()); } catch (e) {
         console.error(describeError(e));
-        return redirect(res, "delete-failed");
+        return back("delete-failed");
       }
       return redirect(res, "deleted");
     }
     const decision = field("decision");
     if (decision !== "save" && decision !== "cancel") return send(res, 400);
-    if (!sessions.decide(name, decision === "save")) return redirect(res, "nothing-to-confirm");
-    return redirect(res, decision === "save" ? "confirmed" : "cancelled");
+    if (!sessions.decide(name, decision === "save")) return back("nothing-to-confirm");
+    return back(decision === "save" ? "confirmed" : "cancelled");
   }
 
   // Events from the Zalo Bot Platform. The caller is not a browser: no cookie, no Origin, only the secret we gave Zalo.
@@ -617,6 +659,17 @@ ${SETTINGS.map(([k, def, label, min, max]) => `<label>${label} <small class="mut
       if (!auth.check(sidOf(req))) return send(res, 401);
       const body = JSON.stringify(sessions.status().map(({ token, ...s }) => s));
       return send(res, 200, { "Content-Type": "application/json" }, body);
+    }
+    if (p === "/admin/system") {
+      if (!auth.check(sidOf(req))) return redirect(res);
+      return send(res, 200, HTML, systemPage(new URLSearchParams(query).get("msg")));
+    }
+    const o = /^\/admin\/tenants\/([^/]+)$/.exec(p);
+    if (o) {
+      if (!auth.check(sidOf(req))) return redirect(res); // before the tenant lookup: anonymous callers must not learn which bots exist
+      const name = tenantFrom(o[1]);
+      if (!name) return send(res, 404);
+      return send(res, 200, HTML, overviewPage(name, new URLSearchParams(query).get("msg")));
     }
     const set = /^\/admin(?:\/tenants\/([^/]+))?\/settings$/.exec(p);
     if (set) {

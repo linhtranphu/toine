@@ -93,7 +93,9 @@ async function setup(t, { check = async () => ({ ok: true }), restart = async ()
     return `sid=${sid}`;
   };
   const dashboard = async (cookie, q = "") => (await call("GET", "/admin" + q, { cookie })).text;
-  return { dataDir, auth, sessions, starts, checks, restarts, removes, zaloTokens, call, login, dashboard, clock, port, server };
+  const bot = async (cookie, name = "lan", q = "") => (await call("GET", `/admin/tenants/${name}` + q, { cookie })).text; // the bot's overview page
+  const system = async (cookie, q = "") => (await call("GET", "/admin/system" + q, { cookie })).text;
+  return { dataDir, auth, sessions, starts, checks, restarts, removes, zaloTokens, call, login, dashboard, bot, system, clock, port, server };
 }
 
 const snapshot = (dir) => fs.readdirSync(dir, { recursive: true }).sort().map((f) => {
@@ -210,11 +212,11 @@ test("thêm bot → thư mục và .env có; dashboard liệt kê", async (t) =>
   const s = await setup(t);
   const cookie = await s.login();
   const res = await s.call("POST", "/admin/tenants", { cookie, form: { name: "  lan  ", healthcheckUrl: ` ${HC} ` } });
-  assert.equal(res.location, "/admin?msg=added");
+  assert.equal(res.location, "/admin/tenants/lan?msg=added");
   assert.ok(fs.existsSync(path.join(s.dataDir, "lan", ".env")));
-  const page = await s.dashboard(cookie, "?msg=added");
+  const page = await s.bot(cookie, "lan", "?msg=added");
   assert.match(page, /Đã thêm bot/);
-  assert.match(page, /<h2>lan </);
+  assert.match(page, /<h1>lan </);
 });
 
 test("thêm bot tên sai / trùng tên → add-failed, không tạo gì", async (t) => {
@@ -242,7 +244,7 @@ test("credential sai tiền tố → bad-prefix, không kiểm tra, không ghi",
   const before = snapshot(s.dataDir);
   for (const credential of ["sk-ant-xyz" + "a".repeat(30), "", "abc", PRO + "\nX=1"]) {
     const res = await s.call("POST", "/admin/tenants/lan/claude", { cookie, form: { credential } });
-    assert.equal(res.location, "/admin?msg=bad-prefix");
+    assert.equal(res.location, "/admin/tenants/lan?msg=bad-prefix");
   }
   assert.equal(s.checks.length, 0);
   assert.equal(snapshot(s.dataDir), before);
@@ -258,12 +260,12 @@ test("kiểm tra thất bại → không ghi, đúng chỉ số lý do, trang hi
   for (const [i, r] of REASONS.entries()) {
     reason = r;
     const res = await s.call("POST", "/admin/tenants/lan/claude", { cookie, form: { credential: i % 2 ? API : PRO } });
-    assert.equal(res.location, `/admin?msg=check-failed-${i}`);
+    assert.equal(res.location, `/admin/tenants/lan?msg=check-failed-${i}`);
     assert.ok((await s.dashboard(cookie, `?msg=check-failed-${i}`)).includes(`Kiểm tra thất bại: ${r}`));
   }
   reason = "lý do lạ <b>";
   const odd = await s.call("POST", "/admin/tenants/lan/claude", { cookie, form: { credential: PRO } });
-  assert.equal(odd.location, "/admin?msg=check-failed");
+  assert.equal(odd.location, "/admin/tenants/lan?msg=check-failed");
   assert.equal(snapshot(s.dataDir), before);
 });
 
@@ -274,17 +276,17 @@ test("kiểm tra ok → ghi đúng loại, xóa loại kia; dashboard chỉ hi�
   const envPath = path.join(s.dataDir, "lan", ".env");
 
   let res = await s.call("POST", "/admin/tenants/lan/claude", { cookie, form: { credential: `  ${API}  ` } });
-  assert.equal(res.location, "/admin?msg=claude-saved");
+  assert.equal(res.location, "/admin/tenants/lan?msg=claude-saved");
   assert.deepEqual(s.checks[0], { kind: "api", value: API, bin: "fake-claude", configDir: path.join(s.dataDir, "lan", "claude") });
   assert.equal(readEnvFile(envPath).ANTHROPIC_API_KEY, API);
 
   res = await s.call("POST", "/admin/tenants/lan/claude", { cookie, form: { credential: PRO } });
-  assert.equal(res.location, "/admin?msg=claude-saved");
+  assert.equal(res.location, "/admin/tenants/lan?msg=claude-saved");
   assert.equal(s.checks[1].kind, "pro");
   const env = readEnvFile(envPath);
   assert.equal(env.CLAUDE_CODE_OAUTH_TOKEN, PRO);
   assert.equal(env.ANTHROPIC_API_KEY, undefined);
-  const page = await s.dashboard(cookie);
+  const page = await s.bot(cookie);
   assert.match(page, /Pro …WXYZ/);
   assert.match(page, /lưu \d{4}-\d\d-\d\d \d\d:\d\d UTC, hết hạn khoảng \d{4}-\d\d-\d\d \d\d:\d\d UTC/);
   assert.match(page, /type="password" name="credential" autocomplete="new-password"/);
@@ -296,7 +298,7 @@ test("CLAUDE_CONFIG_DIR tuyệt đối, đã tạo, nằm trong thư mục đố
   const cookie = await s.login();
   addTenant(s.dataDir, "lan", HC);
   const res = await s.call("POST", "/admin/tenants/lan/claude", { cookie, form: { credential: PRO } });
-  assert.equal(res.location, "/admin?msg=claude-saved");
+  assert.equal(res.location, "/admin/tenants/lan?msg=claude-saved");
   const { configDir } = s.checks[0];
   assert.ok(path.isAbsolute(configDir), configDir);
   assert.equal(existed, true, "created before the check");
@@ -318,14 +320,14 @@ test("một lần kiểm tra credential tại một thời điểm: lần thứ 
   const first = s.call("POST", "/admin/tenants/lan/claude", { cookie, form: { credential: PRO } });
   while (s.checks.length === 0) await new Promise((r) => setImmediate(r));
   const second = await s.call("POST", "/admin/tenants/mai/claude", { cookie, form: { credential: API } });
-  assert.equal(second.location, "/admin?msg=check-busy");
+  assert.equal(second.location, "/admin/tenants/mai?msg=check-busy");
   assert.equal(s.checks.length, 1);
   assert.match(await s.dashboard(cookie, "?msg=check-busy"), /Đang kiểm tra một thông tin khác, thử lại sau/);
   release({ ok: true });
-  assert.equal((await first).location, "/admin?msg=claude-saved");
+  assert.equal((await first).location, "/admin/tenants/lan?msg=claude-saved");
   mode = "throw";
   assert.equal((await s.call("POST", "/admin/tenants/mai/claude", { cookie, form: { credential: API } })).status, 500);
-  assert.equal((await s.call("POST", "/admin/tenants/mai/claude", { cookie, form: { credential: API } })).location, "/admin?msg=claude-saved");
+  assert.equal((await s.call("POST", "/admin/tenants/mai/claude", { cookie, form: { credential: API } })).location, "/admin/tenants/mai?msg=claude-saved");
   assert.deepEqual(logged, ["Error: boom"]);
 });
 
@@ -340,18 +342,18 @@ test("link hết hạn chưa từng mở → 'Link hết hạn'; đã có tên �
     { tenant: "c", state: "declined", displayName: "Lan", token: null },
     { tenant: "d", state: "error", displayName: "", token: "f".repeat(32) },
   ];
-  const page = await s.dashboard(cookie);
-  const cell = (n) => new RegExp(`data-bot="${n}".*?<div data-part="login"[^>]*>(.*?)(?:<br>|</div>)`, "s").exec(page)[1];
-  assert.equal(cell("a"), "Link hết hạn");
-  assert.equal(cell("b"), "Link hết hạn");
-  assert.equal(cell("c"), "Đã hủy");
-  assert.equal(cell("d"), "Lỗi");
+  
+  const cell = async (n) => /<div data-part="login"[^>]*>(.*?)(?:<br>|<\/div>)/s.exec(await s.bot(cookie, n))[1];
+  assert.equal(await cell("a"), "Link hết hạn");
+  assert.equal(await cell("b"), "Link hết hạn");
+  assert.equal(await cell("c"), "Đã hủy");
+  assert.equal(await cell("d"), "Lỗi");
 });
 
 test("thông báo confirmed không nói đã lưu khi chưa lưu", async (t) => {
   const s = await setup(t);
   const page = (await s.call("GET", "/admin?msg=confirmed")).text;
-  assert.match(page, /Đã xác nhận — xem cột đăng nhập QR để biết kết quả\./);
+  assert.match(page, /Đã xác nhận — xem mục Phiên Zalo để biết kết quả\./);
   assert.ok(!page.includes("Đã lưu phiên Zalo"));
 });
 
@@ -377,9 +379,9 @@ test("QR: trang HTML không bắt đầu đăng nhập (xem trước link), /sta
   const cookie = await s.login();
   addTenant(s.dataDir, "lan", HC);
   const res = await s.call("POST", "/admin/tenants/lan/qr", { cookie, form: "" });
-  assert.equal(res.location, "/admin?msg=qr-created");
+  assert.equal(res.location, "/admin/tenants/lan?msg=qr-created");
   const { token } = s.sessions.status()[0];
-  assert.ok((await s.dashboard(cookie)).includes(`${PUBLIC}/q/${token}`));
+  assert.ok((await s.bot(cookie)).includes(`${PUBLIC}/q/${token}`));
   assert.equal(s.starts.length, 0);
 
   for (let i = 0; i < 3; i++) assert.equal((await s.call("GET", `/q/${token}`)).status, 200);
@@ -397,7 +399,7 @@ test("QR: trang HTML không bắt đầu đăng nhập (xem trước link), /sta
   assert.equal((await s.call("HEAD", `/q/${token}`)).status, 404);
   assert.equal((await s.call("POST", `/q/${token}`, { form: "" })).status, 404);
 
-  assert.equal((await s.call("POST", "/admin/tenants/lan/qr", { cookie, form: "" })).location, "/admin?msg=qr-busy");
+  assert.equal((await s.call("POST", "/admin/tenants/lan/qr", { cookie, form: "" })).location, "/admin/tenants/lan?msg=qr-busy");
 });
 
 test("QR: qr.png cũng bắt đầu đăng nhập", async (t) => {
@@ -415,7 +417,7 @@ test("xác nhận: không có gì → nothing-to-confirm; lưu → confirmed r�
   const cookie = await s.login();
   addTenant(s.dataDir, "lan", HC);
   addTenant(s.dataDir, "mai", HC);
-  assert.equal((await s.call("POST", "/admin/tenants/lan/confirm", { cookie, form: { decision: "save" } })).location, "/admin?msg=nothing-to-confirm");
+  assert.equal((await s.call("POST", "/admin/tenants/lan/confirm", { cookie, form: { decision: "save" } })).location, "/admin/tenants/lan?msg=nothing-to-confirm");
 
   for (const name of ["lan", "mai"]) {
     await s.call("POST", `/admin/tenants/${name}/qr`, { cookie, form: "" });
@@ -425,21 +427,21 @@ test("xác nhận: không có gì → nothing-to-confirm; lưu → confirmed r�
   const [lan, mai] = s.starts;
   const lanAnswer = lan.confirm("Cô <b>Lan</b>");
   const maiAnswer = mai.confirm("Mai");
-  let page = await s.dashboard(cookie);
+  let page = await s.bot(cookie);
   assert.ok(page.includes("Cô &lt;b&gt;Lan&lt;/b&gt;"));
   assert.ok(!page.includes("<b>Lan</b>"));
   assert.match(page, /Lưu phiên/);
   assert.match(page, /Hủy/);
 
   assert.equal((await s.call("POST", "/admin/tenants/lan/confirm", { cookie, form: { decision: "khac" } })).status, 400);
-  assert.equal((await s.call("POST", "/admin/tenants/lan/confirm", { cookie, form: { decision: "save" } })).location, "/admin?msg=confirmed");
+  assert.equal((await s.call("POST", "/admin/tenants/lan/confirm", { cookie, form: { decision: "save" } })).location, "/admin/tenants/lan?msg=confirmed");
   assert.equal(await lanAnswer, true);
-  assert.equal((await s.call("POST", "/admin/tenants/mai/confirm", { cookie, form: { decision: "cancel" } })).location, "/admin?msg=cancelled");
+  assert.equal((await s.call("POST", "/admin/tenants/mai/confirm", { cookie, form: { decision: "cancel" } })).location, "/admin/tenants/mai?msg=cancelled");
   assert.equal(await maiAnswer, false);
 
   lan.finish("saved");
   await new Promise((r) => setImmediate(r));
-  page = await s.dashboard(cookie);
+  page = await s.bot(cookie);
   assert.match(page, /Bấm “Khởi động lại bot”/);
   assert.ok(!page.includes("pm2 restart"));
 });
@@ -600,7 +602,7 @@ test("lưu credential lỗi sau khi kiểm tra ok → claude-save-failed và có
   const cookie = await s.login();
   addTenant(s.dataDir, "lan", HC);
   const res = await s.call("POST", "/admin/tenants/lan/claude", { cookie, form: { credential: PRO } });
-  assert.equal(res.location, "/admin?msg=claude-save-failed");
+  assert.equal(res.location, "/admin/tenants/lan?msg=claude-save-failed");
   assert.deepEqual(logged, ["Error: không có đối tác này"]);
 });
 
@@ -610,11 +612,11 @@ test("sessions.create: bận → qr-busy không log; lỗi khác → qr-failed c
   const logged = captureErrors(t);
   const cookie = await s.login();
   addTenant(s.dataDir, "lan", HC);
-  assert.equal((await s.call("POST", "/admin/tenants/lan/qr", { cookie, form: "" })).location, "/admin?msg=qr-created");
-  assert.equal((await s.call("POST", "/admin/tenants/lan/qr", { cookie, form: "" })).location, "/admin?msg=qr-busy");
+  assert.equal((await s.call("POST", "/admin/tenants/lan/qr", { cookie, form: "" })).location, "/admin/tenants/lan?msg=qr-created");
+  assert.equal((await s.call("POST", "/admin/tenants/lan/qr", { cookie, form: "" })).location, "/admin/tenants/lan?msg=qr-busy");
   assert.deepEqual(logged, []);
   boom = true;
-  assert.equal((await s.call("POST", "/admin/tenants/lan/qr", { cookie, form: "" })).location, "/admin?msg=qr-failed");
+  assert.equal((await s.call("POST", "/admin/tenants/lan/qr", { cookie, form: "" })).location, "/admin/tenants/lan?msg=qr-failed");
   assert.deepEqual(logged, ["Error: hỏng"]);
   assert.match(await s.dashboard(cookie, "?msg=qr-failed"), /Không tạo được link QR/);
 });
@@ -651,7 +653,7 @@ test("script: lấy mốc ngay khi tải, đổi thì về /admin không kèm ms
   const html = await s.dashboard(cookie, "?msg=added");
   assert.ok(html.includes('const state = () => fetch("/admin/state"'));
   assert.ok(html.includes("const first = state()"));
-  assert.ok(html.includes('location.replace("/admin")'));
+  assert.ok(html.includes("location.replace(location.pathname)"));
   assert.ok(!html.includes("location.reload"));
   assert.ok(html.includes("i === document.activeElement || i.value"));
 });
@@ -670,10 +672,10 @@ test("khởi động lại bot: nút chỉ hiện ở bot đã có phiên; chưa
   addTenant(s.dataDir, "lan", HC);
   addTenant(s.dataDir, "mai", HC);
   withSession(s.dataDir, "lan");
-  const page = await s.dashboard(cookie);
+  const page = (await s.bot(cookie)) + (await s.bot(cookie, "mai"));
   assert.ok(page.includes('action="/admin/tenants/lan/restart"'));
   assert.ok(!page.includes('action="/admin/tenants/mai/restart"'));
-  assert.equal((await s.call("POST", "/admin/tenants/mai/restart", { cookie, form: "" })).location, "/admin?msg=restart-no-session");
+  assert.equal((await s.call("POST", "/admin/tenants/mai/restart", { cookie, form: "" })).location, "/admin/tenants/mai?msg=restart-no-session");
   assert.equal((await s.call("POST", "/admin/tenants/khong-co/restart", { cookie, form: "" })).status, 404);
   assert.equal((await s.call("POST", "/admin/tenants/-x/restart", { cookie, form: "" })).status, 404);
   assert.equal(s.restarts.length, 0);
@@ -697,7 +699,7 @@ test("khởi động lại bot: mỗi kết quả của pm2 ra đúng một thô
   for (const [r, code, text] of cases) {
     result = r;
     const res = await s.call("POST", "/admin/tenants/lan/restart", { cookie, form: { name: "khac", x: "; rm -rf" } });
-    assert.equal(res.location, `/admin?msg=${code}`);
+    assert.equal(res.location, `/admin/tenants/lan?msg=${code}`);
     assert.match(await s.dashboard(cookie, `?msg=${code}`), text);
   }
   assert.deepEqual(s.restarts, cases.map(() => ({ name: "lan" })));
@@ -720,13 +722,13 @@ test("khởi động lại bot: mỗi lúc một lệnh; lệnh ném lỗi thì 
   withSession(s.dataDir, "lan");
   const first = s.call("POST", "/admin/tenants/lan/restart", { cookie, form: "" });
   while (!release) await new Promise((r) => setImmediate(r));
-  assert.equal((await s.call("POST", "/admin/tenants/lan/restart", { cookie, form: "" })).location, "/admin?msg=restart-busy");
+  assert.equal((await s.call("POST", "/admin/tenants/lan/restart", { cookie, form: "" })).location, "/admin/tenants/lan?msg=restart-busy");
   assert.equal(calls, 1);
   release({ ok: true, started: false });
-  assert.equal((await first).location, "/admin?msg=restarted");
+  assert.equal((await first).location, "/admin/tenants/lan?msg=restarted");
   assert.equal((await s.call("POST", "/admin/tenants/lan/restart", { cookie, form: "" })).status, 500); // throws
   assert.equal(logged.length, 1);
-  assert.equal((await s.call("POST", "/admin/tenants/lan/restart", { cookie, form: "" })).location, "/admin?msg=restarted");
+  assert.equal((await s.call("POST", "/admin/tenants/lan/restart", { cookie, form: "" })).location, "/admin/tenants/lan?msg=restarted");
 });
 
 test("khởi động lại bot: thư mục cũ có tên pm2 hiểu thành thứ khác (-x, all, default, 0) → không có nút, restart-bad-name, không chạy gì", async (t) => {
@@ -737,7 +739,7 @@ test("khởi động lại bot: thư mục cũ có tên pm2 hiểu thành thứ 
     fs.writeFileSync(path.join(s.dataDir, name, ".env"), `HEALTHCHECK_URL=${HC}\n`);
     withSession(s.dataDir, name);
     assert.ok(!(await s.dashboard(cookie)).includes(`action="/admin/tenants/${name}/restart"`), name);
-    assert.equal((await s.call("POST", `/admin/tenants/${name}/restart`, { cookie, form: "" })).location, "/admin?msg=restart-bad-name", name);
+    assert.equal((await s.call("POST", `/admin/tenants/${name}/restart`, { cookie, form: "" })).location, `/admin/tenants/${name}?msg=restart-bad-name`, name);
   }
   assert.match(await s.dashboard(cookie, "?msg=restart-bad-name"), /không dùng được với pm2/);
   assert.equal(s.restarts.length, 0);
@@ -821,7 +823,7 @@ test("quyền hỏi: tên có HTML được escape, kể cả trong thuộc tín
   assert.ok(page.includes("Người hỏi mặc định (được hỏi ở mọi group)"));
   assert.ok(page.includes('href="/admin"'));
   assert.ok(!page.includes(ACCESS_TEXT));
-  assert.ok((await s.dashboard(cookie)).includes('<a class="btn" href="/admin/tenants/lan/access">Quyền hỏi</a>'));
+  assert.ok((await s.bot(cookie)).includes('<a href="/admin/tenants/lan/access">Quyền hỏi</a>'));
 });
 
 test("quyền hỏi: tick rồi lưu → trang hiện đã tick; id lạ → access-failed, không ghi; msg hiện đúng chữ", async (t) => {
@@ -907,16 +909,18 @@ test("cột Trạng thái: chưa có / đang chạy / không phản hồi sau 15
   put("b", { at: s.clock.t - 15 * 60_000, ok: true, text: "" });
   put("c", { at: s.clock.t - 15 * 60_000 - 1, ok: true, text: "" });
   put("d", { at: s.clock.t, ok: false, text: "cần login lại: <b>phiên</b> bị từ chối" });
+  const pages = {};
+  for (const n of ["a", "b", "c", "d"]) pages[n] = await s.bot(cookie, n);
   let page = await s.dashboard(cookie);
-  const cell = (n) => new RegExp(`data-bot="${n}".*?<div data-part="status">(.*?)</div>`, "s").exec(page)[1];
+  const cell = (n) => /<div data-part="status">(.*?)<\/div>/s.exec(pages[n])[1];
   assert.equal(cell("a"), "chưa có");
   assert.match(cell("b"), /^Đang chạy \(ping /);
   assert.match(cell("c"), /^Không phản hồi từ /);
   assert.match(cell("d"), /^Sự cố lúc .*: cần login lại: &lt;b&gt;phiên&lt;\/b&gt; bị từ chối$/);
-  assert.deepEqual([...page.matchAll(/<h2>(\w) <span class="badge (\w*)">([^<]+)</g)].map((m) => m.slice(1).join("|")), ["a||Chưa chạy", "b|ok|Đang chạy", "c|err|Không phản hồi", "d|err|Sự cố"]);
-  assert.ok(page.includes("<button>Lưu Claude</button>") && !page.includes("<button>Đổi Claude</button>"));
+  assert.deepEqual([...page.matchAll(/<tr data-bot="(\w)">.*?<span class="badge (\w*)">([^<]+)</gs)].map((m) => m.slice(1).join("|")), ["a||Chưa chạy", "b|ok|Đang chạy", "c|err|Không phản hồi", "d|err|Sự cố"]);
+  assert.ok(pages.a.includes("<button>Lưu Claude</button>") && !pages.a.includes("<button>Đổi Claude</button>"));
   await s.call("POST", "/admin/tenants/a/claude", { cookie, form: { credential: PRO } });
-  page = await s.dashboard(cookie);
+  page = await s.bot(cookie, "a");
   assert.ok(page.includes("<button>Đổi Claude</button>"));
 });
 
@@ -925,9 +929,9 @@ test("xóa bot: gõ sai tên → delete-mismatch, không chạy gì; đúng tên
   const cookie = await s.login();
   addTenant(s.dataDir, "lan", HC);
   addTenant(s.dataDir, "mai", HC);
-  assert.ok((await s.dashboard(cookie)).includes('action="/admin/tenants/lan/delete"'));
+  assert.ok((await s.bot(cookie)).includes('action="/admin/tenants/lan/delete"'));
   for (const confirm of ["", "mai", "LAN", "lan2"]) {
-    assert.equal((await s.call("POST", "/admin/tenants/lan/delete", { cookie, form: { confirm } })).location, "/admin?msg=delete-mismatch");
+    assert.equal((await s.call("POST", "/admin/tenants/lan/delete", { cookie, form: { confirm } })).location, "/admin/tenants/lan?msg=delete-mismatch");
   }
   assert.equal(s.removes.length, 0);
   assert.ok(fs.existsSync(path.join(s.dataDir, "lan")));
@@ -936,7 +940,7 @@ test("xóa bot: gõ sai tên → delete-mismatch, không chạy gì; đúng tên
   assert.deepEqual(fs.readdirSync(s.dataDir).sort(), [`.deleted-lan-${s.clock.t}`, "mai"]);
   assert.ok(fs.existsSync(path.join(s.dataDir, `.deleted-lan-${s.clock.t}`, ".env")));
   const page = await s.dashboard(cookie, "?msg=deleted");
-  assert.ok(!page.includes("/admin/tenants/lan/") && page.includes("Đã xóa bot."));
+  assert.ok(!page.includes("/admin/tenants/lan") && page.includes("Đã xóa bot."));
   assert.equal((await s.call("POST", "/admin/tenants/lan/delete", { cookie, form: { confirm: "lan" } })).status, 404);
 });
 
@@ -946,12 +950,12 @@ test("xóa bot: pm2 lỗi hoặc treo → delete-failed, thư mục còn nguyên
   const cookie = await s.login();
   addTenant(s.dataDir, "lan", HC);
   const del = async () => (await s.call("POST", "/admin/tenants/lan/delete", { cookie, form: { confirm: "lan" } })).location;
-  assert.equal(await del(), "/admin?msg=delete-failed");
+  assert.equal(await del(), "/admin/tenants/lan?msg=delete-failed");
   result = { ok: false, reason: "TIMEOUT" };
-  assert.equal(await del(), "/admin?msg=delete-failed");
+  assert.equal(await del(), "/admin/tenants/lan?msg=delete-failed");
   assert.ok(fs.existsSync(path.join(s.dataDir, "lan", ".env")));
   await s.call("POST", "/admin/tenants/lan/qr", { cookie, form: "" });
-  assert.equal(await del(), "/admin?msg=delete-busy");
+  assert.equal(await del(), "/admin/tenants/lan?msg=delete-busy");
   assert.equal(s.removes.length, 2);
   addTenant(s.dataDir, "mai", HC);
   result = { ok: false, reason: "NOT_INSTALLED" };
@@ -999,15 +1003,15 @@ test("link cố định: dashboard hiện link và mã tài khoản; Đổi link
   const s = await setup(t);
   const cookie = await s.login();
   addTenant(s.dataDir, "lan", HC);
-  assert.ok(!(await s.dashboard(cookie)).includes("/l/"));
+  assert.ok(!(await s.bot(cookie)).includes("/l/"));
   pinAccount(s.dataDir, "lan", "123456");
   const tokenOf = () => listTenants(s.dataDir)[0].loginToken;
   const old = tokenOf();
-  const page = await s.dashboard(cookie);
+  const page = await s.bot(cookie);
   assert.ok(page.includes(`href="${PUBLIC}/l/${old}"`) && page.includes("123456") && page.includes('action="/admin/tenants/lan/newlink"'));
   assert.equal((await s.call("POST", "/admin/tenants/lan/newlink", { form: "" })).location, "/admin");
   assert.equal(tokenOf(), old);
-  assert.equal((await s.call("POST", "/admin/tenants/lan/newlink", { cookie, form: "" })).location, "/admin?msg=link-rotated");
+  assert.equal((await s.call("POST", "/admin/tenants/lan/newlink", { cookie, form: "" })).location, "/admin/tenants/lan?msg=link-rotated");
   assert.notEqual(tokenOf(), old);
   assert.equal((await s.call("GET", "/l/" + old)).status, 404);
   assert.equal((await s.call("GET", "/l/" + tokenOf())).status, 302);
@@ -1024,7 +1028,7 @@ test("chỉ dẫn: trang chung và trang riêng từng bot; lưu, hiện lại (
   assert.ok(!fs.existsSync(own) && !fs.existsSync(general));
   const cookie = await s.login();
   assert.equal((await s.call("GET", "/admin/tenants/khong-co/instructions", { cookie })).status, 404);
-  assert.ok((await s.dashboard(cookie)).includes('<a class="btn" href="/admin/tenants/lan/instructions">Chỉ dẫn</a>'));
+  assert.ok((await s.bot(cookie)).includes('<a href="/admin/tenants/lan/instructions">Chỉ dẫn</a>'));
 
   assert.equal((await s.call("POST", "/admin/instructions", { cookie, form: { instructions: "Chung: xưng tôi.\r\n<b>x</b>" } })).location, "/admin/instructions?msg=instructions-saved");
   assert.equal(fs.readFileSync(general, "utf8"), "Chung: xưng tôi.\n<b>x</b>\n");
@@ -1035,7 +1039,7 @@ test("chỉ dẫn: trang chung và trang riêng từng bot; lưu, hiện lại (
   assert.equal(fs.readFileSync(own, "utf8"), "Riêng của Lan\n");
   page = (await s.call("GET", "/admin/tenants/lan/instructions?msg=instructions-saved", { cookie })).text;
   assert.ok(page.includes(">Riêng của Lan</textarea>") && page.includes("Đã lưu chỉ dẫn"));
-  assert.ok((await s.dashboard(cookie)).includes("Chỉ dẫn (riêng)"));
+  assert.ok((await s.bot(cookie)).includes("Chỉ dẫn (riêng)"));
 
   assert.equal((await s.call("POST", "/admin/tenants/lan/instructions", { cookie, form: { instructions: "a".repeat(4001) } })).location, "/admin/tenants/lan/instructions?msg=instructions-failed");
   assert.equal(fs.readFileSync(own, "utf8"), "Riêng của Lan\n");
@@ -1046,20 +1050,20 @@ test("chỉ dẫn: trang chung và trang riêng từng bot; lưu, hiện lại (
 test("cảnh báo Zalo: tắt → không có nút; bật → Tạo mã cảnh báo hiện mã, tên người nhận được escape; chưa đăng nhập không tạo được", async (t) => {
   const off = await setup(t);
   addTenant(off.dataDir, "lan", HC);
-  assert.ok(!(await off.dashboard(await off.login())).includes("alertcode"));
+  assert.ok(!(await off.bot(await off.login())).includes("alertcode"));
 
   const s = await setup(t, { alertsEnabled: true });
   const cookie = await s.login();
   addTenant(s.dataDir, "lan", HC);
   const alert = () => listTenants(s.dataDir)[0].alert;
-  assert.ok((await s.dashboard(cookie)).includes("chưa có ai"));
+  assert.ok((await s.bot(cookie)).includes("chưa có ai"));
   assert.equal((await s.call("POST", "/admin/tenants/lan/alertcode", { form: "" })).location, "/admin");
   assert.equal(alert().code, null);
-  assert.equal((await s.call("POST", "/admin/tenants/lan/alertcode", { cookie, form: "" })).location, "/admin?msg=alert-code");
+  assert.equal((await s.call("POST", "/admin/tenants/lan/alertcode", { cookie, form: "" })).location, "/admin/tenants/lan?msg=alert-code");
   const code = alert().code;
-  assert.ok((await s.dashboard(cookie)).includes(`<b>${code}</b>`));
+  assert.ok((await s.bot(cookie)).includes(`<b>${code}</b>`));
   assert.equal(linkAlert(s.dataDir, code, "chat-1", "<b>Lan</b>", s.clock.t), "lan");
-  const page = await s.dashboard(cookie);
+  const page = (await s.bot(cookie)) + (await s.dashboard(cookie));
   assert.ok(page.includes("&lt;b&gt;Lan&lt;/b&gt;") && !page.includes("<b>Lan</b>") && !page.includes(code) && !page.includes("chat-1"));
 });
 
@@ -1083,23 +1087,24 @@ test("token bot Zalo: lưu qua trang admin, không hiện lại; sai dạng ho�
   const s = await setup(t);
   const logged = captureErrors(t);
   const TOKEN = "123456789:abc-XYZ_1";
+  assert.equal((await s.call("GET", "/admin/system")).location, "/admin");
   assert.equal((await s.call("POST", "/admin/zalobot", { form: { token: TOKEN } })).location, "/admin");
   const cookie = await s.login();
-  assert.ok((await s.dashboard(cookie)).includes("Chưa có token"));
+  assert.ok((await s.system(cookie)).includes("Chưa có token"));
   for (const bad of ["", "a b", "123/../x", "a\nB=1", "x".repeat(201)]) {
-    assert.equal((await s.call("POST", "/admin/zalobot", { cookie, form: { token: bad } })).location, "/admin?msg=zalobot-failed", bad);
+    assert.equal((await s.call("POST", "/admin/zalobot", { cookie, form: { token: bad } })).location, "/admin/system?msg=zalobot-failed", bad);
   }
   assert.deepEqual([s.zaloTokens, logged], [[], []]);
-  assert.equal((await s.call("POST", "/admin/zalobot", { cookie, form: { token: ` ${TOKEN} ` } })).location, "/admin?msg=zalobot-saved");
+  assert.equal((await s.call("POST", "/admin/zalobot", { cookie, form: { token: ` ${TOKEN} ` } })).location, "/admin/system?msg=zalobot-saved");
   assert.deepEqual(s.zaloTokens, [TOKEN]);
-  assert.ok(!(await s.dashboard(cookie, "?msg=zalobot-saved")).includes(TOKEN));
-  assert.equal((await s.call("POST", "/admin/zalobot", { cookie, form: { token: "no" } })).location, "/admin?msg=zalobot-failed");
+  assert.ok(!(await s.system(cookie, "?msg=zalobot-saved")).includes(TOKEN));
+  assert.equal((await s.call("POST", "/admin/zalobot", { cookie, form: { token: "no" } })).location, "/admin/system?msg=zalobot-failed");
   assert.equal(logged.length, 1);
-  assert.equal((await s.call("POST", "/admin/zalobot", { cookie, form: { token: "bad" } })).location, "/admin?msg=zalobot-rejected");
-  assert.ok((await s.dashboard(cookie, "?msg=zalobot-rejected")).includes("Zalo không nhận token này"));
+  assert.equal((await s.call("POST", "/admin/zalobot", { cookie, form: { token: "bad" } })).location, "/admin/system?msg=zalobot-rejected");
+  assert.ok((await s.system(cookie, "?msg=zalobot-rejected")).includes("Zalo không nhận token này"));
   assert.deepEqual(s.zaloTokens, [TOKEN]);
   const broken = await setup(t, { alertsEnabled: true, alertsProblem: "getUpdates: mã 401" });
-  assert.ok((await broken.dashboard(await broken.login())).includes("Kênh cảnh báo đang lỗi (getUpdates: mã 401)"));
+  assert.ok((await broken.system(await broken.login())).includes("Kênh cảnh báo đang lỗi (getUpdates: mã 401)"));
 });
 
 test("bật/tắt cảnh báo từng bot: nút chỉ hiện khi đã có người nhận; lưu đúng trạng thái được yêu cầu; chưa đăng nhập → không đổi", async (t) => {
@@ -1107,20 +1112,20 @@ test("bật/tắt cảnh báo từng bot: nút chỉ hiện khi đã có ngườ
   const cookie = await s.login();
   addTenant(s.dataDir, "lan");
   const alert = () => listTenants(s.dataDir)[0].alert;
-  assert.ok(!(await s.dashboard(cookie)).includes("alerttoggle"));
+  assert.ok(!(await s.bot(cookie)).includes("alerttoggle"));
   linkAlert(s.dataDir, (await s.call("POST", "/admin/tenants/lan/alertcode", { cookie, form: "" }), alert().code), "chat-1", "Lan", s.clock.t);
-  assert.ok((await s.dashboard(cookie)).includes(">Tắt cảnh báo<"));
+  assert.ok((await s.bot(cookie)).includes(">Tắt cảnh báo<"));
   assert.equal((await s.call("POST", "/admin/tenants/lan/alerttoggle", { form: { off: "1" } })).location, "/admin");
   assert.equal(alert().off, false);
-  for (let i = 0; i < 2; i++) assert.equal((await s.call("POST", "/admin/tenants/lan/alerttoggle", { cookie, form: { off: "1" } })).location, "/admin?msg=alert-off");
+  for (let i = 0; i < 2; i++) assert.equal((await s.call("POST", "/admin/tenants/lan/alerttoggle", { cookie, form: { off: "1" } })).location, "/admin/tenants/lan?msg=alert-off");
   assert.equal(alert().off, true);
-  const page = await s.dashboard(cookie, "?msg=alert-off");
+  const page = await s.bot(cookie, "lan", "?msg=alert-off");
   assert.ok(page.includes("(đang tắt)") && page.includes(">Bật cảnh báo<") && page.includes("Đã tắt cảnh báo"));
-  assert.equal((await s.call("POST", "/admin/tenants/lan/alerttoggle", { cookie, form: { off: "0" } })).location, "/admin?msg=alert-on");
+  assert.equal((await s.call("POST", "/admin/tenants/lan/alerttoggle", { cookie, form: { off: "0" } })).location, "/admin/tenants/lan?msg=alert-on");
   assert.deepEqual([alert().off, alert().chatId], [false, "chat-1"]);
-  assert.ok(!(await s.dashboard(cookie)).includes("Gửi cảnh báo thất bại"));
+  assert.ok(!(await s.bot(cookie)).includes("Gửi cảnh báo thất bại"));
   markAlertFailed(s.dataDir, "lan", 422, s.clock.t);
-  assert.ok((await s.dashboard(cookie)).includes("Gửi cảnh báo thất bại (mã 422)</b>: Zalo chỉ cho bot nhắn người đã nhắn cho nó"));
+  assert.ok((await s.bot(cookie)).includes("Gửi cảnh báo thất bại (mã 422)</b>: Zalo chỉ cho bot nhắn người đã nhắn cho nó"));
 });
 
 test("webhook Zalo: đúng secret → 200 và sự kiện tới bộ cảnh báo (không cần cookie hay Origin); sai secret, GET, chưa bật → 404; thân hỏng hay quá lớn → không có sự kiện", async (t) => {
@@ -1151,7 +1156,7 @@ test("trang ghi nhớ: link ở dòng của bot; hiện tên group và mốc, kh
   addTenant(s.dataDir, "lan");
   const memos = "/admin/tenants/lan/memos";
   const view = async (q = "") => (await s.call("GET", memos + q, { cookie })).text;
-  assert.ok((await s.dashboard(cookie)).includes(`href="${memos}">Ghi nhớ</a>`));
+  assert.ok((await s.bot(cookie)).includes(`href="${memos}">Ghi nhớ</a>`));
   assert.equal((await s.call("GET", memos)).location, "/admin");
   assert.equal((await s.call("GET", "/admin/tenants/nobody/memos", { cookie })).status, 404);
   assert.ok((await view()).includes("chưa có dữ liệu ghi nhớ"));
@@ -1179,22 +1184,61 @@ test("trang ghi nhớ: link ở dòng của bot; hiện tên group và mốc, kh
   assert.ok((await view("?msg=memo-cleared")).includes("Đã xóa ghi nhớ"));
 });
 
-test("bố cục: mỗi bot một thẻ chia mục theo công năng; thanh điều hướng và tab của bot đánh dấu trang đang xem; xóa bot nằm trong mục gập", async (t) => {
+test("bố cục: thanh bên đánh dấu trang đang xem; trang bot chia mục theo công năng và có 5 tab; xóa bot nằm trong vùng nguy hiểm", async (t) => {
   const s = await setup(t, { alertsEnabled: true });
   const cookie = await s.login();
   addTenant(s.dataDir, "lan");
-  const page = await s.dashboard(cookie);
-  assert.deepEqual([...page.matchAll(/<h3>([^<]+)<\/h3>/g)].map((m) => m[1]), ["Trạng thái", "Phiên Zalo", "Claude", "Cảnh báo Zalo", "Trả lời trong group"]);
-  assert.ok(page.includes('<a href="/admin" aria-current="page">Bot</a><a href="/admin/instructions">Chỉ dẫn chung</a>'));
-  assert.match(page, /<details class="danger"><summary>Xóa bot này<\/summary>\s*<form method="post" action="\/admin\/tenants\/lan\/delete"/);
-  assert.ok(page.includes('name="viewport" content="width=device-width,initial-scale=1"') && page.includes('input:not([type=hidden])'));
-  for (const [k, label] of [["access", "Quyền hỏi"], ["memos", "Ghi nhớ"], ["instructions", "Chỉ dẫn"]]) {
+  const page = await s.bot(cookie);
+  assert.deepEqual([...page.matchAll(/<h2>([^<]+)<\/h2>/g)].map((m) => m[1]), ["Trạng thái", "Phiên Zalo", "Claude", "Cảnh báo Zalo", "Vùng nguy hiểm"]);
+  assert.ok(page.includes('<a href="/admin" aria-current="page">Bot</a><a href="/admin/instructions">Chỉ dẫn chung</a><a href="/admin/settings">Cấu hình chung</a><a href="/admin/system">Hệ thống</a>'));
+  assert.ok(page.includes('<a href="/admin/tenants/lan" aria-current="page">Tổng quan</a>'));
+  assert.match(page, /<section class="card danger"><h2>Vùng nguy hiểm<\/h2>.*?<form method="post" action="\/admin\/tenants\/lan\/delete"/s);
+  assert.ok(page.includes('name="viewport" content="width=device-width,initial-scale=1"') && page.includes('input:not([type=hidden])') && page.includes("location.replace(location.pathname)"));
+  for (const [k, label] of [["access", "Quyền hỏi"], ["memos", "Ghi nhớ"], ["instructions", "Chỉ dẫn"], ["settings", "Cấu hình"]]) {
     const sub = (await s.call("GET", `/admin/tenants/lan/${k}`, { cookie })).text;
-    assert.ok(sub.includes(`<h1>${label} — lan</h1>`) && sub.includes(`<a href="/admin/tenants/lan/${k}" aria-current="page">${label}</a>`), k);
-    assert.equal(sub.match(/aria-current="page"/g).length, 2, "the Bot entry of the top bar and this tab");
+    assert.ok(sub.includes(`<a href="/admin">Bot</a> › lan › ${label}</p>`) && sub.includes(`<a href="/admin/tenants/lan/${k}" aria-current="page">${label}</a>`), k);
+    assert.equal(sub.match(/aria-current="page"/g).length, 2, "the Bot entry of the side bar and this tab");
   }
-  const general = (await s.call("GET", "/admin/instructions", { cookie })).text;
-  assert.ok(general.includes('<a href="/admin/instructions" aria-current="page">Chỉ dẫn chung</a>') && !general.includes('class="tabs"'));
+  for (const [p, label] of [["/admin/instructions", "Chỉ dẫn chung"], ["/admin/system", "Hệ thống"]]) {
+    const general = (await s.call("GET", p, { cookie })).text;
+    assert.ok(general.includes(`<a href="${p}" aria-current="page">${label}</a>`) && !general.includes('class="tabs"'), p);
+  }
+});
+
+test("danh sách bot: một bảng, tên dẫn sang trang bot, không có form nào của bot hay của hệ thống; nhãn cần xử lý", async (t) => {
+  let fake = [];
+  const s = await setup(t, { alertsEnabled: true, wrapSessions: (real) => ({ ...real, status: () => fake }) });
+  const cookie = await s.login();
+  assert.ok((await s.dashboard(cookie)).includes("Chưa có bot nào"));
+  addTenant(s.dataDir, "lan");
+  addTenant(s.dataDir, "mai");
+  let page = await s.dashboard(cookie);
+  assert.deepEqual([...page.matchAll(/<th>([^<]+)<\/th>/g)].map((m) => m[1]), ["Tên", "Trạng thái", "Phiên Zalo", "Claude", "Cảnh báo"]);
+  assert.ok(page.includes('<a class="name" href="/admin/tenants/lan">lan</a>') && page.includes('<a class="name" href="/admin/tenants/mai">mai</a>'));
+  for (const gone of ['name="credential"', 'name="token"', 'name="confirm"', "/qr", "Chờ xác nhận", "Cảnh báo lỗi"]) assert.ok(!page.includes(gone), gone);
+  assert.deepEqual([...page.matchAll(/<form method="post" action="([^"]+)"/g)].map((m) => m[1]), ["/admin/logout", "/admin/tenants"]);
+  fake = [{ tenant: "mai", state: "confirming", displayName: "Mai", token: null }];
+  linkAlert(s.dataDir, (await s.call("POST", "/admin/tenants/lan/alertcode", { cookie, form: "" }), listTenants(s.dataDir)[0].alert.code), "chat-1", "Lan", s.clock.t);
+  markAlertFailed(s.dataDir, "lan", 422, s.clock.t);
+  page = await s.dashboard(cookie);
+  const row = (n) => new RegExp(`<tr data-bot="${n}">(.*?)</tr>`, "s").exec(page)[1];
+  assert.ok(row("lan").includes("Cảnh báo lỗi") && !row("lan").includes("Chờ xác nhận"));
+  assert.ok(row("mai").includes("Chờ xác nhận") && !row("mai").includes("Cảnh báo lỗi"));
+  const quiet = await setup(t);
+  assert.ok(!(await quiet.dashboard(await quiet.login())).includes("<th>Cảnh báo</th>"));
+});
+
+test("trang bot: cần đăng nhập, tên lạ → 404; chỉ chứa bot đó, không có thứ của hệ thống", async (t) => {
+  const s = await setup(t, { alertsEnabled: true });
+  addTenant(s.dataDir, "lan");
+  addTenant(s.dataDir, "khac-bot");
+  for (const p of ["/admin/tenants/lan", "/admin/tenants/khong-co"]) assert.equal((await s.call("GET", p)).location, "/admin", p);
+  const cookie = await s.login();
+  for (const name of ["khong-co", "..%2Flan", "%2e%2e", "lan%00", "admin.env"]) assert.equal((await s.call("GET", `/admin/tenants/${name}`, { cookie })).status, 404, name);
+  for (const k of ["", "/access", "/memos", "/instructions", "/settings"]) {
+    const page = (await s.call("GET", `/admin/tenants/lan${k}`, { cookie })).text;
+    for (const gone of ["khac-bot", 'action="/admin/tenants"', 'action="/admin/zalobot"', 'name="token"']) assert.ok(!page.includes(gone), `${k}: ${gone}`);
+  }
 });
 
 test("cấu hình: cần đăng nhập; lưu vào settings.json, ô trống là mặc định; giá trị sai → không lưu gì", async (t) => {
@@ -1205,7 +1249,7 @@ test("cấu hình: cần đăng nhập; lưu vào settings.json, ô trống là 
   assert.ok(!fs.existsSync(file));
   const cookie = await s.login();
   let page = (await s.call("GET", "/admin/settings", { cookie })).text;
-  assert.ok(page.includes('<a href="/admin/settings" aria-current="page">Cấu hình</a>'));
+  assert.ok(page.includes('<a href="/admin/settings" aria-current="page">Cấu hình chung</a>'));
   assert.ok(page.includes('name="ASK_CONTEXT_CHARS" value="" placeholder="150000"') && page.includes('name="CLAUDE_CODE_MODEL" value="" placeholder="sonnet"'));
   assert.equal(page.split('<small class="muted" style="font-weight:400">').length - 1, SETTINGS.length); // every setting explains itself
   assert.ok(!page.includes(">undefined<"));
@@ -1229,6 +1273,6 @@ test("cấu hình: cần đăng nhập; lưu vào settings.json, ô trống là 
   assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), { ASK_RAW_DAYS: 7, CLAUDE_CODE_MODEL: "opus" }, "cấu hình chung không đổi");
   page = (await s.call("GET", "/admin/tenants/lan/settings", { cookie })).text;
   assert.ok(page.includes('name="DM_MAX_GROUPS" value="5" placeholder="30"'));
-  assert.ok((await s.dashboard(cookie)).includes('<a class="btn" href="/admin/tenants/lan/settings">Cấu hình (riêng)</a>'));
+  assert.ok((await s.bot(cookie)).includes('<a href="/admin/tenants/lan/settings">Cấu hình (riêng)</a>'));
   assert.equal((await s.call("POST", "/admin/tenants/lan/settings", { cookie, form: { DM_MAX_GROUPS: "0" } })).location, "/admin/tenants/lan/settings?msg=settings-failed");
 });

@@ -14,7 +14,7 @@ Có hai bot khác nhau, đừng nhầm:
 
 ## 2. Quản trị viên dán token vào trang admin (một lần)
 
-1. Mở trang admin, mục "Cảnh báo qua Zalo" ở cuối trang, dán token, bấm "Lưu token".
+1. Mở trang admin, vào "Hệ thống" trên thanh bên, mục "Cảnh báo qua Zalo", dán token, bấm "Lưu token".
 2. Trang admin tự làm ba việc:
    - Hỏi Zalo xem token có đúng không (`getMe`). Sai thì báo lỗi và không lưu.
    - Tự sinh một **mã bí mật webhook** ngẫu nhiên (48 ký tự), lưu cùng token trong `admin.env`.
@@ -26,7 +26,7 @@ Mã bí mật webhook là mật khẩu giữa máy chủ Zalo và trang admin. Q
 
 ## 3. Quản trị viên chọn người phụ trách cho một bot
 
-1. Trên trang admin, ở dòng của bot, bấm "Tạo mã cảnh báo".
+1. Trên trang admin, bấm tên bot rồi bấm "Tạo mã cảnh báo".
 2. Cột "Trạng thái" hiện một **mã đăng ký 8 chữ số**, dùng một lần, hết hạn sau 24 giờ.
 3. Gửi cho người phụ trách hai thứ: link (hoặc QR) của bot cảnh báo, và mã 8 chữ số đó.
 
@@ -46,7 +46,7 @@ Bước này cũng thỏa điều kiện của Zalo: **bot chỉ nhắn được
 3. Nếu là bị đăng xuất, tin kèm link quét QR để đăng nhập lại.
 4. Bot vẫn hỏng: nhắc lại mỗi ngày một lần. Bot chạy lại: nhắn "đã hoạt động lại".
 
-Tạm ngừng cảnh báo của riêng một bot: bấm "Tắt cảnh báo" trên dòng của bot. Người nhận vẫn được giữ.
+Tạm ngừng cảnh báo của riêng một bot: bấm "Tắt cảnh báo" trong trang của bot. Người nhận vẫn được giữ.
 
 ## 6. Khi Zalo từ chối gửi cho người phụ trách
 
