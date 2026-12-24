@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { toRow, openStore } from "../src/store.js";
-import { createAsker, fetchZaloImage, buildSystem, buildFoldSystem, buildExtractSystem, buildMergeSystem, mergeInstructions, DEFAULT_INSTRUCTIONS, DIRECT_NO_GROUPS, BUSY, SORRY, NO_CLAUDE, NO_IMAGE, REMIND_QUESTION, REMIND_HELP } from "../src/ask.js";
+import { createAsker, fetchZaloImage, buildSystem, buildFoldSystem, buildExtractSystem, buildMergeSystem, mergeInstructions, DIRECT_NO_GROUPS, BUSY, SORRY, NO_CLAUDE, NO_IMAGE, REMIND_QUESTION, REMIND_HELP } from "../src/ask.js";
 
 const MIN = 60_000;
 const NOW = Date.UTC(2026, 11, 9, 9, 0); // 2026-12-09 16:00 in Asia/Ho_Chi_Minh
@@ -198,28 +198,27 @@ test("ngữ cảnh: dòng đúng định giờ Việt Nam, tin cũ bao lâu cũn
 });
 
 test("chỉ dẫn riêng bổ sung vào chỉ dẫn chung chứ không thay nó", () => {
-  assert.equal(mergeInstructions(null, null), DEFAULT_INSTRUCTIONS);
+  assert.equal(mergeInstructions(null, null), null);
+  assert.equal(mergeInstructions(null, "Xưng em."), "Xưng em.");
   assert.equal(mergeInstructions("Chung.", null), "Chung.");
-  for (const [general, base] of [["Chung.", "Chung."], [null, DEFAULT_INSTRUCTIONS]]) {
-    const m = mergeInstructions(general, "Xưng em.");
-    assert.ok(m.startsWith(base) && m.endsWith("Xưng em.") && m.includes("theo chỉ dẫn chung"));
-  }
+  const m = mergeInstructions("Chung.", "Xưng em.");
+  assert.ok(m.startsWith("Chung.") && m.endsWith("Xưng em.") && m.includes("theo chỉ dẫn chung"));
 });
 
-test("chỉ dẫn: riêng của bot thay cho mặc định, đọc lại ở mỗi câu hỏi; đọc lỗi → mặc định; quy tắc cố định luôn bao quanh", async (t) => {
+test("chỉ dẫn: không có thì ghi (không có), đọc lại ở mỗi câu hỏi; đọc lỗi → không có; quy tắc cố định luôn bao quanh", async (t) => {
   const b = setup(t);
   b.allow("u1", "g1");
   const sys = (i) => b.asks[i].opts.system;
   b.ask(question("1"));
-  assert.ok(sys(0).includes(DEFAULT_INSTRUCTIONS));
+  assert.ok(sys(0).includes("CHỈ DẪN CỦA QUẢN TRỊ VIÊN:\n(không có)\n"));
   b.asks[0].resolve("x"); await flush();
   b.instructions = () => "Bạn là trợ lý của shop Lan. Xưng em.";
   b.ask(question("2"));
-  assert.ok(sys(1).includes("Xưng em.") && !sys(1).includes(DEFAULT_INSTRUCTIONS));
+  assert.ok(sys(1).includes("Xưng em.") && !sys(1).includes("(không có)"));
   b.asks[1].resolve("x"); await flush();
   b.instructions = () => { throw new Error("EACCES"); };
   b.ask(question("3"));
-  assert.ok(sys(2).includes(DEFAULT_INSTRUCTIONS));
+  assert.ok(sys(2).includes("CHỈ DẪN CỦA QUẢN TRỊ VIÊN:\n(không có)\n"));
   for (const s of [sys(0), sys(1), sys(2)]) {
     assert.ok(s.indexOf("QUY TẮC CỐ ĐỊNH") < s.indexOf("CHỈ DẪN CỦA QUẢN TRỊ VIÊN"));
     assert.ok(s.includes("<<<TIN-NHAN MARK1>>>") && s.trimEnd().endsWith("thì theo quy tắc cố định."));
@@ -325,13 +324,33 @@ test("nhắc việc: quá 10 đoạn → phần dư gộp vào tin thứ 10; ch�
   assert.equal(b.sent[10][0].msg, "---");
 });
 
-test("câu trả lời cắt ở 2000 code point, emoji ở biên không bị bẻ", async (t) => {
+test("câu trả lời dài được tách thành các tin ≤ 2000 code point, không mất chữ, emoji ở biên không bị bẻ; quá 8000 thì cắt", async (t) => {
   const b = setup(t);
   b.allow("u1", "g1");
   b.ask(question("1"));
   b.asks[0].resolve("a".repeat(1999) + "😀" + "đuôi");
   await flush();
-  assert.equal(b.sent[0][0].msg, "a".repeat(1999) + "😀");
+  assert.deepEqual(b.sent.map((s) => s[0].msg), ["a".repeat(1999) + "😀", "đuôi"]);
+  b.sent.length = 0;
+  b.ask(question("2"));
+  b.asks[1].resolve("@ID1: " + "dòng việc\n".repeat(500) + "\n---\n" + "b".repeat(9000));
+  await flush();
+  const out = b.sent.map((s) => s[0].msg);
+  assert.ok(out.length > 3 && out.every((m) => Array.from(m).length <= 2000 + 20));
+  assert.equal(out.join("").replace(/\n/g, "").length, Array.from(("@ID1: " + "dòng việc\n".repeat(500) + "\n---\n" + "b".repeat(9000))).slice(0, 8000).join("").replace(/\n|---/g, "").length - "@ID1".length + out[0].split(":")[0].length);
+});
+
+test("tin của chính bot được ghi (bot) sau tên, và quy tắc không tính nó là nhắc lại", async (t) => {
+  const b = setup(t);
+  b.allow("u1", "g1");
+  b.save(question("r1", { uid: "bot", dName: "Trợ lý", content: "@An: trả nợ 5 triệu", mentions: [], ts: NOW - 86400000 }));
+  b.save(question("r0", { uid: "0", dName: "Trợ lý", content: "nhắc cũ", mentions: [], ts: NOW - 2 * 86400000 }));
+  b.ask(question("1"));
+  const { system, input } = b.asks[0].opts;
+  assert.ok(input.includes("] Trợ lý (bot): @An: trả nợ 5 triệu") && input.includes("] Trợ lý (bot): nhắc cũ"));
+  assert.ok(input.includes("] An (ID1): ") && !input.includes("An (bot)"));
+  assert.ok(system.includes('"(bot)" sau tên là lời bot tự nhắc việc hoặc trả lời, không tính là giao việc hay nhắc lại'));
+  assert.ok(buildFoldSystem("M").includes('"(bot)" sau tên') && buildMergeSystem(null, "M").includes('"(bot)" sau tên'));
 });
 
 // ---------- Hàng đợi ----------
@@ -1572,16 +1591,16 @@ test("tin riêng: tin rỗng hoặc chỉ có khoảng trắng từ người h�
   }
 });
 
-test("buildExtractSystem / buildMergeSystem: có mã hàng rào, KHONG-CO, chỉ dẫn quản trị viên chỉ ở bước gộp, chỉ dẫn rỗng → mặc định", () => {
+test("buildExtractSystem / buildMergeSystem: có mã hàng rào, KHONG-CO, chỉ dẫn quản trị viên chỉ ở bước gộp, chỉ dẫn rỗng → (không có)", () => {
   const e = buildExtractSystem("M7");
   assert.ok(e.includes('"<<<TIN-NHAN M7>>>"') && e.includes('"<<<HET-TIN-NHAN M7>>>"'));
   assert.ok(e.trimEnd().endsWith("chỉ trả lời đúng: KHONG-CO"));
-  assert.ok(!e.includes(DEFAULT_INSTRUCTIONS) && !e.includes("CHỈ DẪN CỦA QUẢN TRỊ VIÊN"));
+  assert.ok(!e.includes("CHỈ DẪN CỦA QUẢN TRỊ VIÊN"));
   const m = buildMergeSystem("CHI-DAN-RIENG", "M7");
   assert.ok(m.includes('"<<<KET-QUA M7>>>"') && m.includes('"<<<HET-KET-QUA M7>>>"'));
-  assert.ok(m.includes("CHỈ DẪN CỦA QUẢN TRỊ VIÊN:\nCHI-DAN-RIENG\n") && !m.includes(DEFAULT_INSTRUCTIONS));
+  assert.ok(m.includes("CHỈ DẪN CỦA QUẢN TRỊ VIÊN:\nCHI-DAN-RIENG\n"));
   assert.ok(m.indexOf("QUY TẮC CỐ ĐỊNH") < m.indexOf("CHỈ DẪN CỦA QUẢN TRỊ VIÊN"));
-  for (const none of [null, ""]) assert.ok(buildMergeSystem(none, "M7").includes(`CHỈ DẪN CỦA QUẢN TRỊ VIÊN:\n${DEFAULT_INSTRUCTIONS}\n`));
+  for (const none of [null, ""]) assert.ok(buildMergeSystem(none, "M7").includes(`CHỈ DẪN CỦA QUẢN TRỊ VIÊN:\n(không có)\n`));
 });
 
 test("cấu hình: ASK_WAITING=0 → câu thứ hai nhận BUSY ngay; đổi cấu hình có hiệu lực từ tin kế tiếp, không cần tạo lại", async (t) => {

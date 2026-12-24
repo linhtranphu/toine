@@ -1027,6 +1027,8 @@ test("chỉ dẫn: trang chung và trang riêng từng bot; lưu, hiện lại (
   }
   assert.ok(!fs.existsSync(own) && !fs.existsSync(general));
   const cookie = await s.login();
+  assert.ok(!(await s.call("GET", "/admin/instructions", { cookie })).text.includes("<pre>"));
+  assert.ok((await s.call("GET", "/admin/tenants/lan/instructions", { cookie })).text.includes("Chưa có chỉ dẫn chung."));
   assert.equal((await s.call("GET", "/admin/tenants/khong-co/instructions", { cookie })).status, 404);
   assert.ok((await s.bot(cookie)).includes('<a href="/admin/tenants/lan/instructions">Chỉ dẫn</a>'));
 

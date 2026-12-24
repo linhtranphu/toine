@@ -13,7 +13,6 @@ import { STALE_MS } from "./alerts.js";
 import { ZALO_TOKEN_RE } from "./zalo-bot.js";
 import { readInstructions, writeInstructions, MAX_INSTRUCTIONS } from "./instructions.js";
 import { SETTINGS, SETTING_HELP, readSettings, savedSettings, writeSettings } from "./settings.js";
-import { DEFAULT_INSTRUCTIONS } from "./ask.js";
 import { parseTimes } from "./remind.js";
 
 const MAX_BODY = 8 * 1024;
@@ -477,9 +476,9 @@ ${body}`));
   const instructionsPage = (name, msg) => {
     const general = readInstructions(instructionsFile(null));
     const inEffect = name
-      ? `<div class="card"><h2>Chỉ dẫn chung ${general ? "" : "(mặc định có sẵn) "}— luôn áp dụng cho bot này</h2><pre>${esc(general ?? DEFAULT_INSTRUCTIONS)}</pre></div>`
-      : `<div class="card"><h2>Mặc định có sẵn — dùng khi ô trên để trống</h2><pre>${esc(DEFAULT_INSTRUCTIONS)}</pre></div>`;
-    return page("Chỉ dẫn", shell(`${name ? botHead(name, "instructions", msg) : `<h1>Chỉ dẫn chung cho mọi bot</h1>\n${notice(msg)}`}<p class="muted">Chỉ dẫn cho bot biết cách trả lời khi được hỏi trong group (vai trò, giọng văn, việc cần chú ý). ${name ? "Nội dung ở đây được thêm vào sau chỉ dẫn chung: bot vẫn theo chỉ dẫn chung, chỗ nào mâu thuẫn thì chỉ dẫn chung thắng. Để trống thì bot chỉ dùng chỉ dẫn chung." : "Áp dụng cho mọi bot; chỉ dẫn riêng của từng bot chỉ bổ sung thêm."} Tin nhắn trong group không thay đổi được chỉ dẫn này. Không ghi mật khẩu hay token vào đây.</p>
+      ? `<div class="card"><h2>Chỉ dẫn chung — luôn áp dụng cho bot này</h2>${general ? `<pre>${esc(general)}</pre>` : `<p class="muted">Chưa có chỉ dẫn chung.</p>`}</div>`
+      : "";
+    return page("Chỉ dẫn", shell(`${name ? botHead(name, "instructions", msg) : `<h1>Chỉ dẫn chung cho mọi bot</h1>\n${notice(msg)}`}<p class="muted">Chỉ dẫn cho bot biết cách trả lời khi được hỏi trong group (vai trò, giọng văn, việc cần chú ý). ${name ? "Nội dung ở đây được thêm vào sau chỉ dẫn chung: bot vẫn theo chỉ dẫn chung, chỗ nào mâu thuẫn thì chỉ dẫn chung thắng. Để trống thì bot chỉ dùng chỉ dẫn chung." : "Áp dụng cho mọi bot; chỉ dẫn riêng của từng bot chỉ bổ sung thêm. Để trống thì không có chỉ dẫn chung: bot chỉ theo quy tắc cố định và chỉ dẫn riêng (nếu có)."} Tin nhắn trong group không thay đổi được chỉ dẫn này. Không ghi mật khẩu hay token vào đây.</p>
 <div class="card"><form method="post" action="${name ? `/admin/tenants/${esc(name)}/instructions` : "/admin/instructions"}" class="stack">
 <textarea name="instructions" maxlength="${MAX_INSTRUCTIONS}" aria-label="Chỉ dẫn">${esc(readInstructions(instructionsFile(name)) ?? "")}</textarea>
 <div><button class="primary">Lưu</button></div></form></div>
